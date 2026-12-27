@@ -2,7 +2,7 @@
 
 A simulated T20 match centre built with React, Tailwind, Vite, Express, PostgreSQL, native WebSockets (ws) and Gemini. The demo match alternates innings between Mumbai Meteors and Delhi Falcons.
 
-[Live demo](https://krikbuzz-live-iel7.onrender.com) · [Architecture and walkthrough](ARCHITECTURE.md)
+[Vercel website](https://krikbuzz-live-xi-green.vercel.app) · [Render demo](https://krikbuzz-live-iel7.onrender.com) · [Architecture and walkthrough](ARCHITECTURE.md)
 
 ## Review guide
 
@@ -49,6 +49,8 @@ On 27 December 2026, the local backend connected to Neon and 50 clients reached 
 These measurements compare arrival times in one local client process. A separate remote test received #2394 through #2396 on all 50 sockets and verified replay. Run `npm run live --prefix backend` to check the clock-adjusted fan-out bound from one machine. Run `npm test --prefix backend` for PGlite, HTTP, WebSocket and scoring tests with a stubbed Gemini response.
 
 ## Deployment notes
+
+Vercel builds the Vite frontend from the repository root. HTTP requests under /api are forwarded to Render. WebSockets connect directly to Render over WSS. Keep database, JWT and Gemini secrets on Render only.
 
 Build the UI with `npm run build`. Serve dist and reverse proxy /api and /ws to the backend on the same origin, including WebSocket upgrades. Run one persistent simulator instance and use HTTPS/WSS. Keep the database connection and Gemini credentials server-side.
 
