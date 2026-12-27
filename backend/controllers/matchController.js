@@ -72,6 +72,7 @@ const getBalls = async (req, res) => {
             ballType: row.ball_type,
             batsman: row.batsman,
             bowler: row.bowler,
+            commentarySource: row.commentary_source || "data",
             commentary: row.commentary,
             timestamp: row.created_at
         }));

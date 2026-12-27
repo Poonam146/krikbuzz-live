@@ -9,6 +9,8 @@ function answers(m) {
     score:m.batting+" "+m.runs+"/"+m.wickets+" after "+m.overs+" overs.",
     last:last ? last.bowler+" to "+last.batsman+" — "+last.ball_type+", "+last.runs+" run(s).":refusal,
     target:m.target==null?refusal:"Target: "+m.target+". Runs needed: "+Math.max(0,m.target-m.runs)+".",
+    remaining:m.ballsLeft==null?refusal:m.ballsLeft+" legal balls left in the allocation.",
+    required:m.target==null||!m.ballsLeft?refusal:"Required run rate: "+(Math.max(0,m.target-m.runs)*6/m.ballsLeft).toFixed(2)+" runs per over.",
     wickets:"Wickets lost: "+m.wickets+".",
     team:m.batting+" are batting.",
     unknown:refusal
@@ -21,6 +23,8 @@ function classify(q) {
   if (/^(what (is )?(the )?)?(current |live )?(score|scorecard|overs|match score)( now)?$/.test(s)) return 'score';
   if (/^(what happened (on |in )?(the )?)?(last|latest|previous) (ball|delivery)$/.test(s)) return 'last';
   if (/^(what (is )?(the )?target|target|how many runs (are )?(needed|required)( to win)?)$/.test(s)) return 'target';
+  if (/^(how many )?(legal )?balls( are)? (left|remaining)( in this innings)?$/.test(s))return 'remaining';
+  if (/^(what (is )?(the )?)?(required run rate|rrr)$/.test(s))return 'required';
   if (/^(how many )?wickets( (have fallen|lost|down))?$/.test(s)) return 'wickets';
   if (/^(who is|which team is) batting( now)?$/.test(s)) return 'team';
   return 'unknown';

@@ -35,7 +35,7 @@ test('HTTP, auth, predictions, chat, AI and socket contract',async t=>{
   global.fetch=async(url,opts)=>{
     assert.match(url,/generativelanguage/);
     const data=JSON.parse(JSON.parse(opts.body).contents[0].parts[0].text);
-    const text=data.text?(data.text.includes('spam')?'BLOCK':'ALLOW'):data.question?'leader':'{bowler} to {batter} — {result}.';
+    const text=data.deliveries?JSON.stringify(data.deliveries.map(()=>data.formats[2])):data.text?(data.text.includes('spam')?'BLOCK':'ALLOW'):data.question?'leader':'{bowler} to {batter} — {result}.';
     return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text}]}}]});
   };
   assert.deepEqual(await request('/api/health',200),{status:'ok'});
@@ -107,11 +107,16 @@ test('HTTP, auth, predictions, chat, AI and socket contract',async t=>{
   assert.equal((await listen('leaderboard')).find(e=>e.type==='leaderboard').leaderboard[0].points,10);
   assert.equal((await request(game+'/leaderboard',200)).leaderboard[0].rank,1);
   assert.equal((await request(game+'/predictions/me',200,undefined,fan)).predictions[0].points,10);
+  const until=Date.now()+3000;
+  while((await listen('commentary')).filter(e=>e.type==='commentary').length<7 && Date.now()<until)await new Promise(done=>setTimeout(done,15));
+  const captions=(await listen('commentary')).filter(e=>e.type==='commentary');
+  assert.deepEqual(captions.map(e=>e.seq).sort(),[1,2,3,4,5,6,7]);
+  assert.ok(captions.every(e=>e.commentarySource==='ai-gemini')); 
   const replay=await connect(5)('ready');
   assert.deepEqual(replay.map(m=>m.seq),[6,7,7]);
   assert.deepEqual((await request(game+'/balls?since=5',200)).balls.map(b=>b.seq),[6,7]);
   await request(game+'/balls?since=-1',400);
-  assert.ok((await listen('commentary')).some(e=>e.commentarySource==='ai-gemini-template'));
+  assert.ok((await listen('commentary')).some(e=>e.commentarySource==='ai-gemini'));
   assert.match((await request(game+'/ask',200,{question:'Who is the top scorer?'})).answer,/Shah/);
   await request(game+'/chat',401,{text:'hello'});
   await request(game+'/chat',422,{text:'spam'},fan);

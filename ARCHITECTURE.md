@@ -26,3 +26,7 @@ flowchart LR
 **How do you limit hallucinations?** Ask supports a limited set of match questions. The model can select a statistic but the server formats the values from PostgreSQL. Unsupported requests get a refusal. Recap accepts only three distinct sequence IDs from real deliveries. Commentary uses reusable Gemini phrasing with match fields inserted by code. Quota errors trigger backoff and a data fallback. Scores never wait for generation.
 
 **What breaks at 100,000 viewers?** A single process holds all sockets and chat limits. Fan-out, slow readers and replay queries compete for memory and CPU. Use one elected simulator, an outbox, Redis pub/sub to multiple gateways, shared rate limits and bounded queues. Disconnect lagging clients and recover by cursor. Keep PostgreSQL as durable history. Load-test those gateways before claiming that capacity.
+
+## Vercel and replay
+
+The Vercel browser connects at /ws on its own host. A Node function opens one WSS connection to the fixed Render demo stream per client, forwarding the sequence cursor. Render retains the single simulator and delivery log. This adds a network hop and function time limits. A closed relay or backpressure causes the browser to reconnect from the last applied sequence. Chat and predictions use HTTP rewrites. The Render URL serves the same frontend without a relay.

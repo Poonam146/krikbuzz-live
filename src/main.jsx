@@ -69,11 +69,11 @@ function AuthModal({close,onSuccess}){
   const [signup,setSignup]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const [name,setName]=useState(''),[email,setEmail]=useState(''),[password,setPassword]=useState('');
   const dialog=useRef(null);
-  useEffect(()=>{dialog.current?.showModal(); const previous=document.activeElement;return()=>previous?.focus()},[]);
+  useEffect(()=>{const previous=document.activeElement;const modal=dialog.current;modal.showModal();return()=>{modal.close();if(previous?.isConnected)previous.focus();else document.querySelector('.header-actions button')?.focus()}},[]);
   async function submit(e){e.preventDefault();setBusy(true);setError('');try{onSuccess(await post('/api/auth/'+(signup?'signup':'login'),{email,password,...(signup?{name}:{})}));close();}catch(e){setError(e.message)}finally{setBusy(false)}}
-  return <dialog ref={dialog} onCancel={close} className="auth-modal">
+  return <dialog aria-labelledby="auth-title" ref={dialog} onCancel={close} className="auth-modal">
     <div className="flex items-center justify-between"><div className="brand small"><div className="brand-mark"><Activity size={21}/></div>Krikbuzz<span>Live</span></div><button className="icon-btn" aria-label="Close sign in" onClick={close}><X size={22}/></button></div>
-    <h2>{signup?'Join the match':'Welcome back'}</h2><p className="muted">Sign in to predict overs and join fan chat.</p>
+    <h2 id="auth-title">{signup?'Join the match':'Welcome back'}</h2><p className="muted">Sign in to predict overs and join fan chat.</p>
     <form onSubmit={submit} className="auth-form">
       {signup&&<label>Your name<input required maxLength={80} autoComplete="name" value={name} onChange={e=>setName(e.target.value)}/></label>}
       <label>Email<input required type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)}/></label>
@@ -89,6 +89,7 @@ function App(){
   const [connection,setConnection]=useState('Connecting'),[initialError,setInitialError]=useState(''),[attempt,setAttempt]=useState(0);
   const [aiConfigured,setAiConfigured]=useState(null),[predictions,setPredictions]=useState([]),[tab,setTab]=useState('feed');
   const [predBusy,setPredBusy]=useState(false),[predStatus,setPredStatus]=useState(null),[pendingBucket,setPendingBucket]=useState('');
+  const [chatLoadError,setChatLoadError]=useState(false);
   const [chatText,setChatText]=useState(''),[chatBusy,setChatBusy]=useState(false),[chatError,setChatError]=useState('');
   const [question,setQuestion]=useState(''),[askBusy,setAskBusy]=useState(false),[answers,setAnswers]=useState([]),[askError,setAskError]=useState('');
   const lastSeq=useRef(0), token=session?.token;
@@ -175,7 +176,7 @@ function App(){
     function connect(){
       if(stopped)return;
       setConnection('Connecting');
-      socket=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+(location.hostname.endsWith('.vercel.app')?'krikbuzz-live-iel7.onrender.com':location.host)+'/ws?matchId=demo&since='+lastSeq.current);
+      socket=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws?matchId=demo&since='+lastSeq.current);
       let resync=false;
       socket.onmessage=message=>{
         if(stopped)return;
@@ -188,7 +189,7 @@ function App(){
           }
           if(data.type==='ready'){
             setConnection('Live');retry=1000;retries=0;
-            api(base+'/chat').then(chat=>{if(!stopped)setMessages(old=>[...new Map([...chat.messages,...old].map(m=>[m.id,m])).values()].slice(-60))}).catch(()=>{});
+            api(base+'/chat').then(chat=>{if(!stopped){setChatLoadError(false);setMessages(old=>[...new Map([...chat.messages,...old].map(m=>[m.id,m])).values()].slice(-60))}}).catch(()=>{if(!stopped)setChatLoadError(true)});
             api('/api/status').then(s=>{if(!stopped)setAiConfigured(s.aiConfigured)}).catch(()=>{});
           }
           if(data.type==='commentary'){
@@ -233,19 +234,20 @@ function App(){
   const userRow=leaderboard.find(r=>r.id===session?.user?.id);
   const displayTabs=[['feed','Live feed'],['scorecard','Scorecard'],['chat','Fan chat']];
   return <div className="app">
-    <header className="site-header"><div className="header-inner">
-      <a href="/" className="brand" aria-label="Krikbuzz Live home"><span className="brand-mark"><Activity size={24} strokeWidth={2.8}/></span>Krikbuzz<span>Live</span></a>
+    <a className="skip-link" href="#match">Skip to match</a><header className="site-header"><div className="header-inner">
+      <a href="/" className="brand" aria-label="KrikbuzzLive home"><span className="brand-mark"><Activity size={24} strokeWidth={2.8}/></span>Krikbuzz<span>Live</span></a>
       <nav aria-label="Main navigation"><a className="active-nav" href="#match">Match centre</a><a href="#predictions">Predictions</a><a href="#ask">Ask AI</a></nav>
       <div className="header-actions">
         <span className={'connection '+(connection==='Live'?'online':'')} role="status">{connection==='Live'?<Wifi size={15}/>:<WifiOff size={15}/>}<span>{connection}</span></span>
-        {session?<button className="signin" onClick={logout} title={'Signed in as '+session.user.name}><LogOut size={16}/><span>Sign out</span></button>:<button className="signin" onClick={()=>setAuthOpen(true)}><LogIn size={16}/><span>Sign in</span></button>}
+        {session?<button className="signin" onClick={logout} aria-label="Sign out" title={'Signed in as '+session.user.name}><LogOut size={16}/><span>Sign out</span></button>:<button className="signin" aria-label="Sign in" onClick={()=>setAuthOpen(true)}><LogIn size={16}/><span>Sign in</span></button>}
       </div>
     </div></header>
-    <main className="main-wrap" id="match">
+    <main className="main-wrap" id="match" tabIndex={-1}>
       <div className="page-intro"><div><div className="eyebrow"><span className="mini-live"/>{connection==='Live'?'LIVE MATCH CENTRE':'MATCH CENTRE'}</div><h1>Every ball. Every moment.</h1><p>{preview?'Frontend preview. Sign-in, predictions, chat and AI need your backend.':'Follow the live demo match, make your picks and talk cricket.'}</p></div><span className="simulation"><Database size={14}/> {preview?'Sample data · offline':'Simulated match'}</span></div>
       <WicketAlerts token={token} login={()=>setAuthOpen(true)}/>
-      {initialError?<section className="panel p-8"><h2>Match could not load</h2><Notice error>{initialError}</Notice><button className="primary mt-4" onClick={()=>setAttempt(a=>a+1)}>Retry connection</button></section>:!match?<section className="panel skeleton-card" aria-busy="true"><div className="loading-dot"/>Loading match…</section>:<>
+      {initialError?<section className="panel p-8"><h2>Match could not load</h2><Notice error>{initialError}</Notice><button className="primary mt-4" onClick={()=>setAttempt(a=>a+1)}>Retry connection</button></section>:!match?<section className="panel skeleton-card" role="status" aria-busy="true"><div className="loading-dot"/>Loading match…</section>:<>
       <section className="hero-panel" aria-label="Match scoreboard">
+        <div className="sr-only" role="status" aria-atomic="true">{match.batting} {match.runs} for {match.wickets}, {match.overs} overs</div>
         <div className="hero-top"><span className="live-label"><span className="mini-live"/> {connection==='Live'?'LIVE':preview?'SAMPLE':'RECONNECTING'}</span><span>T20 · Match {match.matchNumber} · Innings {match.inningsNumber}</span><span>DEMO</span></div>
         <div className="score-main">
           <div className="team-block">
@@ -266,22 +268,30 @@ function App(){
       <div className="content-grid">
         <div className="left-column">
           <Panel title="Match activity" icon={Radio} aside={<span className="small-label"><span className="pulse-dot"/> {preview?'Sample over':'Every 3 seconds'}</span>}>
-            <div className="tab-strip" role="tablist" aria-label="Match details">{displayTabs.map(([key,label])=><button key={key} role="tab" aria-selected={tab===key} onClick={()=>setTab(key)} className={tab===key?'selected-tab':''}>{label}</button>)}</div>
-            {tab==='feed'&&<div className="feed" role="tabpanel" aria-label="Live feed" ref={feedRef}>
+            <div className="tab-strip" role="tablist" aria-label="Match details">{displayTabs.map(([key,label])=><button key={key} role="tab" id={'tab-'+key} tabIndex={tab===key?0:-1} aria-controls={tab===key?'activity-panel':undefined}
+              onKeyDown={e=>{
+                const i=displayTabs.findIndex(([id])=>id===key), n=displayTabs.length;
+                const index={ArrowRight:(i+1)%n,ArrowLeft:(i+n-1)%n,Home:0,End:n-1}[e.key];
+                if(index===undefined)return;
+                e.preventDefault();
+                const id=displayTabs[index][0];setTab(id);
+                document.getElementById('tab-'+id)?.focus();
+              }} aria-selected={tab===key} onClick={()=>setTab(key)} className={tab===key?'selected-tab':''}>{label}</button>)}</div>
+            {tab==='feed'&&<div className="feed" role="tabpanel" id="activity-panel" tabIndex={0} aria-labelledby={"tab-"+tab} ref={feedRef}>
               {currentBalls.length?currentBalls.slice(0,80).map((b,i)=><article key={b.seq} className={'delivery '+(i===0?'latest':'')}>
                 <div className="delivery-over"><strong>{b.over-1}.{b.ballInOver}</strong><span>{formatTime(b.timestamp)}</span></div>
                 <BallChip ball={b}/><div className="delivery-info"><p><b>{b.bowler}</b> to <b>{b.batter}</b> <span className="outcome">{b.kind==='wicket'?'WICKET':b.kind==='four'?'FOUR':b.kind==='six'?'SIX':b.kind.replace('-',' ')}</span></p><p className="commentary">{b.commentary}</p><span className="commentary-source">{b.commentarySource?.startsWith('ai')?<><Sparkles size={11}/> AI commentary</>:<>Match data</>}</span></div>
                 <div className="delivery-score">{b.score.runs}/{b.score.wickets}</div>
               </article>):<div className="empty-state"><Radio/><p>Waiting for the first delivery.</p></div>}
             </div>}
-            {tab==='scorecard'&&<div role="tabpanel" className="table-wrap">{recap&&(recap.error?<p>Recap unavailable</p>:<details style={{padding:16}}><summary>Previous innings · {recap.runs}/{recap.wickets} · {recap.source} highlights</summary>{recap.highlights.map(line=><p key={line}>{line}</p>)}</details>)}<div className="scorecard-caption"><strong>{match.batting}</strong><span>{match.runs}/{match.wickets} ({match.overs})</span></div><table><thead><tr><th>Batter</th><th>R</th><th>B</th><th>4s</th><th>6s</th><th>SR</th></tr></thead><tbody>{match.batters.map(b=><tr key={b.name}><td>{b.name} <small>{b.out?' out':' not out'}</small></td><td className="font-bold">{b.runs}</td><td>{b.balls}</td><td>{b.fours}</td><td>{b.sixes}</td><td>{b.balls?(b.runs*100/b.balls).toFixed(1):'0.0'}</td></tr>)}</tbody></table>
+            {tab==='scorecard'&&<div role="tabpanel" id="activity-panel" tabIndex={0} aria-labelledby={"tab-"+tab} className="table-wrap">{recap&&(recap.error?<p>Recap unavailable</p>:<details style={{padding:16}}><summary>Previous innings · {recap.runs}/{recap.wickets} · {recap.source} highlights</summary>{recap.highlights.map(line=><p key={line}>{line}</p>)}</details>)}<div className="scorecard-caption"><strong>{match.batting}</strong><span>{match.runs}/{match.wickets} ({match.overs})</span></div><table aria-label="Batting figures"><thead><tr><th scope="col">Batter</th><th scope="col">R</th><th scope="col">B</th><th scope="col">4s</th><th scope="col">6s</th><th scope="col">SR</th></tr></thead><tbody>{match.batters.map(b=><tr key={b.name}><td>{b.name} <small>{b.out?' out':' not out'}</small></td><td className="font-bold">{b.runs}</td><td>{b.balls}</td><td>{b.fours}</td><td>{b.sixes}</td><td>{b.balls?(b.runs*100/b.balls).toFixed(1):'0.0'}</td></tr>)}</tbody></table>
               {match.bowlers&&<>
                 <div className="scorecard-caption"><span>Extras {match.extras}</span><b>Total {match.runs}/{match.wickets}</b></div>
                 <div className="scorecard-caption"><b>{match.bowling}</b><span>Bowling</span></div>
-                <table><thead><tr><th>Bowler</th><th>O</th><th>R</th><th>W</th><th>Economy</th></tr></thead>
+                <table aria-label="Bowling figures"><thead><tr><th scope="col">Bowler</th><th scope="col">O</th><th scope="col">R</th><th scope="col">W</th><th scope="col">Economy</th></tr></thead>
                 <tbody>{match.bowlers.map(p=><tr key={p.name}><td>{p.name}</td><td>{overs(p.balls)}</td><td>{p.runs}</td><td>{p.wickets}</td><td>{p.balls?(6*p.runs/p.balls).toFixed(2):'—'}</td></tr>)}</tbody></table>
               </>}{match.completed?.length>0&&<div className="completed"><h3>Previous innings</h3>{match.completed.map(s=><p key={s.innings}>{s.team} · {s.runs}/{s.wickets} ({s.overs})</p>)}</div>}</div>}
-            {tab==='chat'&&<div role="tabpanel" className="chat-panel"><div className="chat-banner"><MessageCircle size={15}/> AI-moderated fan chat <span>{messages.length} recent</span></div><div className="chat-log" role="log">{messages.length?messages.map(m=><div className="chat-line" key={m.id}><span className="avatar">{m.name.slice(0,1).toUpperCase()}</span><div><p><b>{m.name}</b> <small>{formatTime(m.timestamp)}</small></p><p>{m.text}</p></div></div>):<div className="empty-state"><MessageCircle/><p>Be the first fan to start the conversation.</p></div>}</div>{chatError&&<Notice error>{chatError}</Notice>}<form onSubmit={sendChat} className="chat-form"><input aria-label="Chat message" placeholder={session?'Say something…':'Sign in to join chat'} value={chatText} maxLength={500} onChange={e=>setChatText(e.target.value)} disabled={chatBusy||!session}/><button aria-label={session?"Send message":"Sign in to chat"} className="primary" type={session?'submit':'button'} onClick={()=>!session&&setAuthOpen(true)} disabled={chatBusy||!!session&&!chatText.trim()}>{session?<Send size={17}/>:<LogIn size={16}/>}<span>{session?'Send':'Sign in'}</span></button></form></div>}
+            {tab==='chat'&&<div role="tabpanel" id="activity-panel" tabIndex={0} aria-labelledby={"tab-"+tab} className="chat-panel"><div className="chat-banner"><MessageCircle size={15}/> AI-moderated fan chat <span>{messages.length} recent</span></div>{chatLoadError&&<Notice error>Chat history unavailable. Reconnect to retry.</Notice>}<div className="chat-log" role="log" aria-label="Fan messages" tabIndex={0}>{messages.length?messages.map(m=><div className="chat-line" key={m.id}><span className="avatar">{m.name.slice(0,1).toUpperCase()}</span><div><p><b>{m.name}</b> <small>{formatTime(m.timestamp)}</small></p><p>{m.text}</p></div></div>):<div className="empty-state"><MessageCircle/><p>Be the first fan to start the conversation.</p></div>}</div>{chatError&&<Notice error>{chatError}</Notice>}<form onSubmit={sendChat} className="chat-form"><input aria-label="Chat message" placeholder={session?'Say something…':'Sign in to join chat'} value={chatText} maxLength={500} onChange={e=>setChatText(e.target.value)} disabled={chatBusy||!session}/><button aria-label={session?"Send message":"Sign in to chat"} className="primary" type={session?'submit':'button'} onClick={()=>!session&&setAuthOpen(true)} disabled={chatBusy||!!session&&!chatText.trim()}>{session?<Send size={17}/>:<LogIn size={16}/>}<span>{session?'Send':'Sign in'}</span></button></form></div>}
           </Panel>
           <Panel title="Ask the match" className="ask-panel" icon={Sparkles} aside={<span className="ai-pill">{aiConfigured?'GEMINI':'DATA MODE'}</span>}>
             <div id="ask" className="ask-body"><p>Get answers from the live scorecard, not guesses.</p><div className="suggestions">{['Who is the top scorer?','What is the run rate?','What happened on the last ball?'].map(q=><button key={q} onClick={()=>ask(q)} disabled={askBusy}>{q}<ArrowUpRight size={12}/></button>)}</div>

@@ -1,6 +1,7 @@
 // Optional single-terminal mode. Never stop an existing server.
-const remote = process.argv.includes("--live");
-const base = remote ? "https://krikbuzz-live-iel7.onrender.com" : "http://127.0.0.1:8080";
+const vercel = process.argv.includes("--vercel");
+const remote = vercel || process.argv.includes("--live");
+const base = vercel ? "https://krikbuzz-live-xi-green.vercel.app" : remote ? "https://krikbuzz-live-iel7.onrender.com" : "http://127.0.0.1:8080";
 if(remote && process.argv.includes("--start-server")) throw Error("Choose either --live or --start-server");
 let child;
 function stopOwnedServer() {
@@ -14,7 +15,7 @@ let offsetMin = -Infinity;
 async function calibrate() {
   for(let i=0;i<3;i++){
     const t0=Date.now();
-    const r=await fetch(base+"/api/clock",{signal:AbortSignal.timeout(6000),cache:"no-store"});
+    const r=await fetch(base+"/api/clock?probe="+t0,{signal:AbortSignal.timeout(6000),cache:"no-store"});
     if(!r.ok)throw Error("Clock endpoint unavailable");
     const {now}=await r.json();
     offsetMin=Math.max(offsetMin,t0-now);

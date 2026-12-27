@@ -50,7 +50,7 @@ These measurements compare arrival times in one local client process. A separate
 
 ## Deployment notes
 
-Vercel builds the Vite frontend from the repository root. HTTP requests under /api are forwarded to Render. WebSockets connect directly to Render over WSS. Keep database, JWT and Gemini secrets on Render only.
+Vercel builds the Vite frontend from the repository root. HTTP requests under /api are forwarded to Render. The same-origin `/ws` endpoint uses a Vercel Node function to relay Render events, including replay. On disconnect the client reconnects from the last applied sequence. Keep database, JWT and Gemini secrets on Render only.
 
 Build the UI with `npm run build`. Serve dist and reverse proxy /api and /ws to the backend on the same origin, including WebSocket upgrades. Run one persistent simulator instance and use HTTPS/WSS. Keep the database connection and Gemini credentials server-side.
 
@@ -71,3 +71,11 @@ The backend initializes wicket_identity and wicket_devices in PostgreSQL on firs
 ## Additional AI assistance and verification
 
 ChatGPT implemented opt-in Web Push, updated the service worker and fixed voice button state on rapid recognition. Tests use a fake push provider. A local 390px Chromium check used simulated speech results and errors, then disconnected the browser, reloaded the saved scorecard and reconnected to live scores. Real microphone recognition and OS delivery depend on device permissions.
+
+## Evaluation checks
+
+Run `node backend/loadTest.cjs --vercel` with Node 24 to check the Vercel domain directly. The test opens 50 clients, measures three deliveries and checks replay. The first Vercel bridge test received sequences 4772–4774 with measured upper bounds of 581, 571 and 569 ms. These are sample results from a single runner.
+
+Every committed delivery starts with a factual line. Gemini receives up to three deliveries per request, flushed at over boundaries or after 5.6 seconds. Output is constrained to approved sentence formats. The server fills in names and results and updates the same delivery in place. If the provider fails, the server uses a verified phrase for the same outcome or keeps the data caption. The API and replay carry the source. The server database role needs permission to add balls.commentary_source on upgrade.
+
+ChatGPT assisted with the WebSocket bridge, commentary validation, accessible labels, keyboard navigation and test runs. Local Chromium checks covered tab navigation, dialog focus restoration, failed-load retry and widths 320, 390, 768 and 1366. Automated axe checks are not a substitute for assistive technology user testing.

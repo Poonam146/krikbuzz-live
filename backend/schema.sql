@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS balls (
  id SERIAL PRIMARY KEY, match_id VARCHAR(50) NOT NULL REFERENCES matches(id), seq INT NOT NULL,
  innings INT NOT NULL, over_number INT NOT NULL, ball_number INT NOT NULL, runs INT NOT NULL,
  is_wicket BOOLEAN NOT NULL, is_legal BOOLEAN NOT NULL, ball_type TEXT NOT NULL,
- batsman TEXT NOT NULL, bowler TEXT NOT NULL, commentary TEXT, created_at TIMESTAMPTZ DEFAULT now(),
+ batsman TEXT NOT NULL, bowler TEXT NOT NULL, commentary TEXT, commentary_source TEXT, created_at TIMESTAMPTZ DEFAULT now(),
  UNIQUE(match_id,seq)
 );
 CREATE TABLE IF NOT EXISTS predictions (
@@ -33,4 +33,5 @@ CREATE TABLE IF NOT EXISTS krik_fan_messages (
 );
 CREATE INDEX IF NOT EXISTS balls_innings_idx ON balls(match_id,innings,seq);
 CREATE INDEX IF NOT EXISTS chat_recent_idx ON krik_fan_messages(match_id,id);
+ALTER TABLE balls ADD COLUMN IF NOT EXISTS commentary_source TEXT;
 COMMIT;

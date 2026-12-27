@@ -167,14 +167,16 @@ const simulateBall = async (matchId) => {
             [striker, nonStriker] = [nonStriker, striker];
         }
 
+        // Always persist a verified line, even if a provider is offline.
+        const commentary=require('./commentary').render({...ball,batsman,bowler});
         // Save ball in database
         await client.query(
             `INSERT INTO balls
             (match_id, seq, innings, over_number,
              ball_number, runs, is_wicket, is_legal,
-             ball_type, batsman, bowler)
+             ball_type, batsman, bowler, commentary)
             VALUES
-            ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+            ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
             [
                 matchId,
                 seq,
@@ -186,7 +188,8 @@ const simulateBall = async (matchId) => {
                 ball.isLegal,
                 ball.ballType,
                 batsman,
-                bowler
+                bowler,
+                commentary
             ]
         );
 
@@ -239,6 +242,8 @@ const simulateBall = async (matchId) => {
             ...ball,
             batsman,
             bowler,
+            commentary,
+            commentarySource: "data",
             battingTeam: battingTeam.name,
             bowlingTeam: bowlingTeam.name,
             innings: match.innings,

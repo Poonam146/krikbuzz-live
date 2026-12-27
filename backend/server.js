@@ -143,6 +143,7 @@ const startLiveMatch = () => {
 
 module.exports = {app, server, liveSockets};
 if (require.main === module) pool.query("SELECT NOW()")
+    .then(() => pool.query("ALTER TABLE balls ADD COLUMN IF NOT EXISTS commentary_source TEXT"))
     .then(() => {
         console.log("Database connected successfully");
 

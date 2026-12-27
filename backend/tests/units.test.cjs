@@ -41,3 +41,20 @@ test('push worker displays wicket and focuses the match',async()=>{
  await pending;
  assert.ok(closed&&focused);
 });
+
+test('commentary never accepts invented runs, players or dismissal methods',()=>{
+ const {render,formats}=require('../services/commentary');
+ for(const [ballType,runs,result] of [['normal',0,'Dot ball'],['wide',1,'Wide, 1 extra'],['no-ball',1,'No-ball, 1 extra'],['normal',6,'Six runs'],['wicket',0,'Wicket']]){
+   const ball={batsman:'A',bowler:'Z',ballType,runs,isWicket:ballType==='wicket',isLegal:!['wide','no-ball'].includes(ballType)};
+   assert.equal(render(ball,'Smith caught on 999'),'Z to A — '+result+'.');
+   for(const f of formats)assert.ok(render(ball,f).includes(result));
+ }
+});
+
+test('required rate uses legal balls and refuses an absent target',async()=>{
+ const m={batters:[],ballsLeft:12,target:110,runs:95};
+ const offline=async()=>{throw Error('quota')};
+ assert.equal((await groundedAnswer('Required run rate?',m,offline)).answer,'Required run rate: 7.50 runs per over.');
+ assert.equal((await groundedAnswer('How many balls are left?',m,offline)).answer,'12 legal balls left in the allocation.');
+ assert.equal((await groundedAnswer('Required run rate?',{...m,target:null},offline)).answer,refusal);
+});

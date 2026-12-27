@@ -6,8 +6,6 @@ const clients = new Map();
 const limits = new Map();
 const {groundedAnswer}=require("./services/grounding");
 let pauseUntil = 0;
-let nextCommentAt = 0;
-let commentInterval = 0;
 let backoff = 30000;
 let schema;
 
@@ -65,9 +63,6 @@ async function generate(task, data, timeout = 8000) {
       ? Number(hint) * 1000 : (Date.parse(hint) || now) - now;
     backoff = Math.min(backoff * 2, 300000);
     pauseUntil = Math.max(pauseUntil, now + Math.max(backoff, retryMs));
-    // Space out automatic requests after throttling. Keep manual features usable.
-    commentInterval = Math.min(60000, Math.max(12000, commentInterval * 2));
-    nextCommentAt = pauseUntil + commentInterval;
     throw Error("Gemini HTTP 429. Cooling down for " + Math.ceil((pauseUntil-now)/1000) + "s");
   }
   if (response.ok && Date.now() >= pauseUntil) backoff = 30000;
@@ -78,43 +73,48 @@ async function generate(task, data, timeout = 8000) {
   return text;
 }
 
-// Generate phrases for observed delivery outcomes. Names and numbers are
-// interpolated locally. An identical outcome can reuse its Gemini phrase.
-const phrases = new Map();
-const inflight = new Map();
-function outcome(b) {
-  if (b.isWicket) return "wicket";
-  if (!b.isLegal) return b.ballType;
-  return b.runs===0?"dot":b.runs+" run"+(b.runs===1?"":"s");
+// Send a small group of real deliveries together to reduce provider requests.
+// Only controlled cricket phrases can become captions. Names and numbers
+// are inserted locally, so a model cannot swap players or invent a score.
+const {describe,render,formats}=require('./services/commentary');
+const previous=new Map();
+let queue=[],timer;
+function comment(ball){
+  if(!ball)return;
+  return new Promise((resolve,reject)=>{
+    queue.push({ball,resolve,reject});
+    if(queue.length>=3||ball.inningsFinished||(ball.isLegal&&ball.legalBalls%6===0))flush();
+    else if(!timer)timer=setTimeout(flush,5600);
+  });
 }
-async function phraseFor(kind) {
-  if (phrases.has(kind)) return phrases.get(kind);
-  if (inflight.has(kind)) return inflight.get(kind);
-  if (!process.env.GEMINI_API_KEY || process.env.GEMINI_KEY_ENABLED==="false" ||
-      Date.now()<Math.max(pauseUntil,nextCommentAt)) return null;
-  nextCommentAt=Date.now()+commentInterval;
-  const request=generate(
-    "Write a short cricket commentary line for this outcome only. Use exactly the placeholders {bowler}, {batter} and {result} once each. No numbers, player names, invented actions, field positions or dismissal methods. Example: {bowler} to {batter} — {result}.",
-    {outcome:kind},6000).then(line=>{
-      if (line.length>160 || /[\d\r\n]/.test(line) ||
-          !["{bowler}","{batter}","{result}"].every(p=>line.split(p).length===2)) return null;
-      phrases.set(kind,line);
-      return line;
-    }).catch(e=>{console.warn("Commentary fallback:",e.message);return null;})
-      .finally(()=>inflight.delete(kind));
-  inflight.set(kind,request);
-  return request;
-}
-async function comment(ball) {
-  if (!ball) return;
-  const {matchId,seq,bowler,batsman}=ball;
-  const kind=outcome(ball);
-  const line=await phraseFor(kind);
-  const commentary=(line || "{bowler} to {batter} — {result}.")
-    .replace("{bowler}",bowler).replace("{batter}",batsman).replace("{result}",kind);
-  const commentarySource=line?"ai-gemini-template":"data";
-  publish(matchId,{type:"commentary",seq,commentary,commentarySource});
-  await pool.query("UPDATE balls SET commentary=$1 WHERE match_id=$2 AND seq=$3",[commentary,matchId,seq]);
+async function flush(){
+  clearTimeout(timer);timer=null;
+  const batch=queue;queue=[];
+  const deliveries=batch.map(({ball:b})=>({
+    seq:b.seq,bowler:b.bowler,batter:b.batsman,result:describe(b)
+  }));
+  let lines=[];
+  if(process.env.GEMINI_API_KEY&&process.env.GEMINI_KEY_ENABLED!=='false'&&Date.now()>=pauseUntil){
+    try{
+      const raw=await generate(
+        'Compose one cricket caption per delivery. Output only a JSON array of strings in input order. Use a different provided format where possible. Copy the format literally, keeping the placeholders {bowler}, {batter}, {result}. No extra facts or markdown.',
+        {deliveries,formats},5000);
+      const parsed=JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/gi,''));
+      if(Array.isArray(parsed)&&parsed.length===batch.length)lines=parsed;
+    }catch{ /* On quota or network errors retain verified commentary. */ }
+  }
+  batch.forEach(({ball,resolve,reject},i)=>{
+    const kind=describe(ball);
+    const fresh=formats.includes(lines[i]);
+    if(fresh)previous.set(kind,lines[i]);
+    const phrase=previous.get(kind);
+    const commentary=render(ball,phrase);
+    const commentarySource=fresh?'ai-gemini':phrase?'ai-gemini-template':'data';
+    const {matchId,seq}=ball;
+    publish(matchId,{type:'commentary',seq,commentary,commentarySource});
+    pool.query('UPDATE balls SET commentary=$1, commentary_source=$2 WHERE match_id=$3 AND seq=$4',
+      [commentary,commentarySource,matchId,seq]).then(resolve,reject);
+  });
 }
 
 function allowed(key) {
@@ -153,7 +153,7 @@ async function facts(id) {
   const legal = Number(m.legal_balls);
   return {batting:m.innings%2?m.team1:m.team2, runs:m.runs,wickets:m.wickets,
     overs:Math.floor(legal/6)+"."+legal%6, runRate:legal?(m.runs*6/legal).toFixed(2):"0.00",
-    target:m.target,batters,lastBall:rows.at(-1)||null};
+    ballsLeft:Math.max(0,120-legal),target:m.target,batters,lastBall:rows.at(-1)||null};
 }
 
 function mount(app) {
