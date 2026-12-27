@@ -52,6 +52,25 @@ function App(){
   const [chatText,setChatText]=useState(''),[chatBusy,setChatBusy]=useState(false),[chatError,setChatError]=useState('');
   const [question,setQuestion]=useState(''),[askBusy,setAskBusy]=useState(false),[answers,setAnswers]=useState([]),[askError,setAskError]=useState('');
   const lastSeq=useRef(0), token=session?.token;
+  const [listening,setListening]=useState(false),[recap,setRecap]=useState(null);
+  const Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
+  function dictate(){
+    try{
+      const mic=new Speech();
+      mic.lang='en-IN';
+      mic.onresult=e=>setQuestion(e.results[0][0].transcript.slice(0,400));
+      mic.onerror=()=>setAskError('Voice input unavailable. Please type your question.');
+      mic.onend=()=>setListening(false);
+      setAskError('');mic.start();setListening(true);
+    }catch{setListening(false);setAskError('Please type your question.')}
+  }
+  useEffect(()=>{
+    if(preview||!match||tab!=='scorecard')return;
+    let active=true;
+    setRecap(null);
+    api(base+'/recap').then(r=>{if(active)setRecap(r)}).catch(()=>{if(active)setRecap({error:true})});
+    return ()=>{active=false}
+  },[tab,match?.innings,match?.finished]);
   const feedRef=useRef(null);
   function mergeMessage(message){setMessages(old=>[...old.filter(m=>m.id!==message.id),message].sort((a,b)=>a.id-b.id).slice(-60))}
   const next=match?.prediction;
@@ -88,6 +107,7 @@ function App(){
     lastSeq.current=0;setInitialError('');setConnection('Connecting');
     let state, retries=0;
     function renderState(){
+      try{localStorage.setItem('krik-public',JSON.stringify({at:Date.now(),match:state.match}))}catch{}
       lastSeq.current=state.match.lastSeq;
       setMatch(state.match);setBalls(state.balls);
     }
@@ -116,7 +136,7 @@ function App(){
       if(stopped)return;
       setConnection('Connecting');
       socket=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws?matchId=demo&since='+lastSeq.current);
-      socket.onopen=()=>{};
+      let resync=false;
       socket.onmessage=message=>{
         if(stopped)return;
         try{
@@ -137,12 +157,12 @@ function App(){
           }
           if(data.type==='leaderboard')bump(v=>v+1);
           if(data.type==='chat')mergeMessage(data.message);
-        }catch{socket.onmessage=null;socket.close()}
+        }catch{resync=true;socket.onmessage=null;socket.close()}
       };
       socket.onerror=()=>socket.close();
       socket.onclose=()=>{
         if(stopped)return;setConnection('Reconnecting');
-        timer=setTimeout(load,retry);retry=Math.min(retry*2,10000);
+        timer=setTimeout(resync?load:connect,retry);retry=Math.min(retry*2,10000);
       };
     }
     load();
@@ -213,7 +233,7 @@ function App(){
                 <div className="delivery-score">{b.score.runs}/{b.score.wickets}</div>
               </article>):<div className="empty-state"><Radio/><p>Waiting for the first delivery.</p></div>}
             </div>}
-            {tab==='scorecard'&&<div role="tabpanel" className="table-wrap"><div className="scorecard-caption"><strong>{match.batting}</strong><span>{match.runs}/{match.wickets} ({match.overs})</span></div><table><thead><tr><th>Batter</th><th>R</th><th>B</th><th>4s</th><th>6s</th><th>SR</th></tr></thead><tbody>{match.batters.map(b=><tr key={b.name}><td>{b.name} <small>{b.out?' out':' not out'}</small></td><td className="font-bold">{b.runs}</td><td>{b.balls}</td><td>{b.fours}</td><td>{b.sixes}</td><td>{b.balls?(b.runs*100/b.balls).toFixed(1):'0.0'}</td></tr>)}</tbody></table>
+            {tab==='scorecard'&&<div role="tabpanel" className="table-wrap">{recap&&(recap.error?<p>Recap unavailable</p>:<details style={{padding:16}}><summary>Previous innings · {recap.runs}/{recap.wickets} · {recap.source} highlights</summary>{recap.highlights.map(line=><p key={line}>{line}</p>)}</details>)}<div className="scorecard-caption"><strong>{match.batting}</strong><span>{match.runs}/{match.wickets} ({match.overs})</span></div><table><thead><tr><th>Batter</th><th>R</th><th>B</th><th>4s</th><th>6s</th><th>SR</th></tr></thead><tbody>{match.batters.map(b=><tr key={b.name}><td>{b.name} <small>{b.out?' out':' not out'}</small></td><td className="font-bold">{b.runs}</td><td>{b.balls}</td><td>{b.fours}</td><td>{b.sixes}</td><td>{b.balls?(b.runs*100/b.balls).toFixed(1):'0.0'}</td></tr>)}</tbody></table>
               {match.bowlers&&<>
                 <div className="scorecard-caption"><span>Extras {match.extras}</span><b>Total {match.runs}/{match.wickets}</b></div>
                 <div className="scorecard-caption"><b>{match.bowling}</b><span>Bowling</span></div>
@@ -224,6 +244,7 @@ function App(){
           </Panel>
           <Panel title="Ask the match" className="ask-panel" icon={Sparkles} aside={<span className="ai-pill">{aiConfigured?'GEMINI':'DATA MODE'}</span>}>
             <div id="ask" className="ask-body"><p>Get answers from the live scorecard, not guesses.</p><div className="suggestions">{['Who is the top scorer?','What is the run rate?','What happened on the last ball?'].map(q=><button key={q} onClick={()=>ask(q)} disabled={askBusy}>{q}<ArrowUpRight size={12}/></button>)}</div>
+              {Speech&&<div className="suggestions"><button type="button" disabled={listening||askBusy} onClick={dictate} aria-live="polite">{listening?'Listening…':'🎙 Dictate question'}</button></div>}
               <form className="ask-form" onSubmit={e=>{e.preventDefault();ask(question)}}><input value={question} maxLength={400} onChange={e=>setQuestion(e.target.value)} aria-label="Ask a match question" placeholder="Ask anything about this match…"/><button className="primary" disabled={askBusy||!question.trim()}>{askBusy?'Thinking…':'Ask'}<Sparkles size={16}/></button></form>
               {askError&&<Notice error>{askError}</Notice>}
               <div className="answers" aria-live="polite">{answers.map((a,i)=><div key={i} className="answer"><div className="question-line">{a.question}</div><div className="answer-body"><Sparkles size={18}/><div>{a.answer}<small>{a.source==='gemini+stored-data'?'Gemini + verified match data':'Verified match data'}</small></div></div></div>)}</div>
@@ -254,3 +275,6 @@ function App(){
   </div>;
 }
 createRoot(document.getElementById('root')).render(<App/>);
+
+
+if(import.meta.env.PROD && !preview && 'serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>console.warn('Offline mode unavailable'));

@@ -35,8 +35,14 @@ export function build(raw,history) {
 export function append(old,b) {
   const m=old.match
   if(+b.seq<=m.lastSeq)return old
-  if(+b.seq!==m.lastSeq+1 || b.totalRuns==null || b.legalBalls==null) return null
-  return build({...m,innings:b.innings,last_seq:b.seq,runs:b.totalRuns,wickets:b.totalWickets,
-    legal_balls:b.legalBalls,innings_finished:b.inningsFinished,target:b.target},
+  if(+b.seq!==m.lastSeq+1 || ![m.innings,m.innings+1].includes(+b.innings))return null
+  const same=+b.innings===m.innings
+  const runs=b.totalRuns??((same?m.runs:0)+Number(b.runs))
+  const wickets=b.totalWickets??((same?m.wickets:0)+Number(b.isWicket))
+  const legal=b.legalBalls??((same?m.legalBalls:0)+Number(b.isLegal))
+  const target=b.target??(same?m.target:b.innings%2?null:m.runs+1)
+  const done=b.inningsFinished??(legal>=120||wickets>=10||(target!=null&&runs>=target))
+  return build({...m,innings:b.innings,last_seq:b.seq,runs,wickets,
+    legal_balls:legal,innings_finished:done,target},
     [...old.balls].reverse().concat({...b,timestamp:b.timestamp||Date.now()}))
 }
