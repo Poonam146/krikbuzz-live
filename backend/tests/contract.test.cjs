@@ -35,7 +35,7 @@ test('HTTP, auth, predictions, chat, AI and socket contract',async t=>{
   global.fetch=async(url,opts)=>{
     assert.match(url,/generativelanguage/);
     const data=JSON.parse(JSON.parse(opts.body).contents[0].parts[0].text);
-    const text=data.deliveries?JSON.stringify(data.deliveries.map(()=>data.formats[2])):data.text?(data.text.includes('spam')?'BLOCK':'ALLOW'):data.question?'leader':'{bowler} to {batter} — {result}.';
+    const text=data.delivery?data.formats[2]:data.text?(data.text.includes('spam')?'BLOCK':'ALLOW'):data.question?'leader':'{bowler} to {batter} — {result}.';
     return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text}]}}]});
   };
   assert.deepEqual(await request('/api/health',200),{status:'ok'});

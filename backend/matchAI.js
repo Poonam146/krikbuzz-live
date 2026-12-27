@@ -73,48 +73,34 @@ async function generate(task, data, timeout = 8000) {
   return text;
 }
 
-// Send a small group of real deliveries together to reduce provider requests.
-// Only controlled cricket phrases can become captions. Names and numbers
-// are inserted locally, so a model cannot swap players or invent a score.
+// Render verified facts immediately. Request one AI caption per delivery
+// outside the score transaction. Keep only validated, outcome-specific phrasing.
 const {describe,render,formats}=require('./services/commentary');
 const previous=new Map();
-let queue=[],timer;
-function comment(ball){
-  if(!ball)return;
-  return new Promise((resolve,reject)=>{
-    queue.push({ball,resolve,reject});
-    if(queue.length>=3||ball.inningsFinished||(ball.isLegal&&ball.legalBalls%6===0))flush();
-    else if(!timer)timer=setTimeout(flush,5600);
-  });
+function approvedPhrase(value,ball){
+  const canonical=s=>s.toLowerCase().replace(/[\s.,:!—–-]+/g,' ').trim();
+  return formats.find(f=>canonical(f)===canonical(value)||canonical(render(ball,f))===canonical(value));
 }
-async function flush(){
-  clearTimeout(timer);timer=null;
-  const batch=queue;queue=[];
-  const deliveries=batch.map(({ball:b})=>({
-    seq:b.seq,bowler:b.bowler,batter:b.batsman,result:describe(b)
-  }));
-  let lines=[];
+async function comment(ball){
+  if(!ball)return;
+  const {matchId,seq,bowler,batsman}=ball;
+  const kind=describe(ball);
+  let phrase;
   if(process.env.GEMINI_API_KEY&&process.env.GEMINI_KEY_ENABLED!=='false'&&Date.now()>=pauseUntil){
     try{
       const raw=await generate(
-        'Compose one cricket caption per delivery. Output only a JSON array of strings in input order. Use a different provided format where possible. Copy the format literally, keeping the placeholders {bowler}, {batter}, {result}. No extra facts or markdown.',
-        {deliveries,formats},5000);
-      const parsed=JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/gi,''));
-      if(Array.isArray(parsed)&&parsed.length===batch.length)lines=parsed;
-    }catch{ /* On quota or network errors retain verified commentary. */ }
+        "Write a short cricket commentary line for this outcome only. Use exactly the placeholders {bowler}, {batter} and {result} once each. No numbers, player names, invented actions, field positions or dismissal methods. Example: {bowler} to {batter} — {result}. Return one of the supplied formats verbatim, without quotes.",
+        {outcome:kind,delivery:{seq,bowler,batsman,runs:ball.runs,ballType:ball.ballType},formats},6500);
+      phrase=approvedPhrase(raw.replace(/^["`]|["`]$/g,''),ball);
+    }catch{ /* Gemini may be throttled. The original line is already durable. */ }
   }
-  batch.forEach(({ball,resolve,reject},i)=>{
-    const kind=describe(ball);
-    const fresh=formats.includes(lines[i]);
-    if(fresh)previous.set(kind,lines[i]);
-    const phrase=previous.get(kind);
-    const commentary=render(ball,phrase);
-    const commentarySource=fresh?'ai-gemini':phrase?'ai-gemini-template':'data';
-    const {matchId,seq}=ball;
-    publish(matchId,{type:'commentary',seq,commentary,commentarySource});
-    pool.query('UPDATE balls SET commentary=$1, commentary_source=$2 WHERE match_id=$3 AND seq=$4',
-      [commentary,commentarySource,matchId,seq]).then(resolve,reject);
-  });
+  if(phrase)previous.set(kind,phrase);
+  const chosen=phrase||previous.get(kind);
+  const commentary=render(ball,chosen);
+  const commentarySource=phrase?'ai-gemini':chosen?'ai-gemini-template':'data';
+  publish(matchId,{type:'commentary',seq,commentary,commentarySource});
+  await pool.query('UPDATE balls SET commentary=$1, commentary_source=$2 WHERE match_id=$3 AND seq=$4',
+      [commentary,commentarySource,matchId,seq]);
 }
 
 function allowed(key) {
