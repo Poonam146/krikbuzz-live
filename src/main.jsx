@@ -135,7 +135,7 @@ function App(){
     function connect(){
       if(stopped)return;
       setConnection('Connecting');
-      socket=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws?matchId=demo&since='+lastSeq.current);
+      socket=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+(location.hostname.endsWith('.vercel.app')?'krikbuzz-live-iel7.onrender.com':location.host)+'/ws?matchId=demo&since='+lastSeq.current);
       let resync=false;
       socket.onmessage=message=>{
         if(stopped)return;
