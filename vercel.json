@@ -3,6 +3,13 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "rewrites": [
-    { "source": "/api/:path*", "destination": "https://krikbuzz-live-iel7.onrender.com/api/:path*" }
+    {
+      "source": "/ws",
+      "destination": "/api/bridge"
+    },
+    {
+      "source": "/api/:path*",
+      "destination": "https://krikbuzz-live-iel7.onrender.com/api/:path*"
+    }
   ]
 }
