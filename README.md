@@ -2,19 +2,27 @@
 
 A simulated T20 match centre built with React, Tailwind, Vite, Express, PostgreSQL, native WebSockets (ws) and Gemini. The demo match alternates innings between Mumbai Meteors and Delhi Falcons.
 
+[Live demo](https://krikbuzz-live-iel7.onrender.com) · [Architecture and walkthrough](ARCHITECTURE.md)
+
+## Review guide
+
+Open Match centre, select Scorecard for individual figures and the last completed innings recap, then sign up with a fresh test email and password of at least eight characters. Try a next-over prediction, Fan chat and “Who is the top scorer?”. The hosted demo has no shared admin password. The isolated test creates fixture@example.invalid with LocalFixture123 and tests admin access separately. This login exists only in the test database.
+
+The single-instance build includes fan authentication, simulation, replay, predictions, leaderboard, moderation and match Q&A. Gemini output depends on quota. Recap falls back to wicket and run ranking. Voice dictation uses browser speech recognition where supported and requires permission. Review the transcript before sending. For offline mode, visit the live demo online, wait for a score, disconnect and reload the home page. The saved scorecard is read-only. Redis scale-out and background push are not deployed. Free hosting can sleep between visits.
+
 ## Run locally
 
-Use Node 24 and npm. The backend needs an initialized PostgreSQL database with users, matches, balls and predictions, including the demo match. The chat table is created on first use. These steps assume the existing schema is available.
+Use Node 24 and npm. The backend needs an initialized PostgreSQL database with users, matches, balls and predictions, including the demo match. The chat table is created on first use. Use a fresh database. Copy .env.example and backend/.env.example to .env in their respective directories.
 
 1. Run `npm ci` in the root and `npm ci --prefix backend` to install both sets of dependencies.
 2. In backend/.env set DATABASE_URL, JWT_SECRET, GEMINI_API_KEY and GEMINI_MODEL. The configured model for the demo is gemini-3.5-flash-lite. Keep credentials out of source control.
 3. Set VITE_USE_API=true in the root .env. Set it to false for the sample preview. Never expose secrets through VITE variables.
-4. Run `npm run dev --prefix backend`. Wait for port 8080, then run `npm run dev` in a second terminal and open the URL printed by Vite.
+4. Generate a private random JWT secret. Run `npm run setup --prefix backend` to create the tables and seed demo. Run `npm run dev --prefix backend`. Wait for port 8080, then run `npm run dev` in a second terminal and open the URL printed by Vite.
 5. Check `GET /api/health` for server readiness. The AI configuration flag at `GET /api/status` indicates key presence only.
 
 ## Match flow
 
-The simulator attempts one delivery every three seconds. The match row lock serializes score updates and prediction writes. The server saves a delivery, updates the match and settles completed picks before broadcasting the committed ball. An admin can also request one delivery with POST /api/matches/demo/simulate.
+The simulator attempts one delivery every 2.7 seconds. The match row lock serializes score updates and prediction writes. The server saves a delivery, updates the match and settles completed picks before broadcasting the committed ball. An admin can also request one delivery with POST /api/matches/demo/simulate.
 
 The UI reads /api/matches and /api/matches/demo/balls?since=0 or a more recent cursor. It calculates player statistics from the current innings. The socket at /ws?matchId=demo&since=N replays deliveries after sequence N and queues concurrent updates during replay. The ready event marks the transition to live updates.
 
@@ -24,7 +32,7 @@ The UI reads /api/matches and /api/matches/demo/balls?since=0 or a more recent c
 - POST /api/matches/demo/predictions accepts innings, over and bucket. Each user has one pick per over. The first delivery locks that over, including a wide. Buckets are 0-5, 6-10 and 11+. Exact picks earn 10 points, adjacent picks 3 and other picks 0.
 - GET /api/matches/demo/predictions/me returns personal history. GET /api/matches/demo/leaderboard ranks users by points, sharing ranks on ties. The server broadcasts rankings at over and innings boundaries.
 - GET and POST /api/matches/demo/chat read recent messages and submit text. Sending requires login. The server limits each user to five attempts per ten seconds. Blocked messages return 422. Unavailable moderation returns 503 and the message stays unpublished.
-- POST /api/matches/demo/ask accepts a question. The server supplies stored innings facts to Gemini. If generation fails, supported questions use a data fallback. Commentary runs asynchronously. HTTP 429 triggers a cooldown and less frequent commentary requests. Match updates continue.
+- POST /api/matches/demo/ask accepts a question. The server restricts answers to supported statistics and formats stored values itself. If generation fails, supported questions use a data fallback. Commentary runs asynchronously and reuses generated templates by outcome. HTTP 429 triggers a cooldown and less frequent commentary requests. Match updates continue.
 
 ## WebSocket load test
 
@@ -38,7 +46,7 @@ On 27 December 2026, the local backend connected to Neon and 50 clients reached 
 | 2113 | 50/50 | 5.7 ms |
 | 2114 | 50/50 | 2.9 ms |
 
-These measurements compare arrival times in one local client process. Server-to-client latency and deployment performance remain unmeasured.
+These measurements compare arrival times in one local client process. A separate remote test received #2394 through #2396 on all 50 sockets and verified replay. Run `npm run live --prefix backend` to check the clock-adjusted fan-out bound from one machine. Run `npm test --prefix backend` for PGlite, HTTP, WebSocket and scoring tests with a stubbed Gemini response.
 
 ## Deployment notes
 
@@ -48,3 +56,6 @@ Build the UI with `npm run build`. Serve dist and reverse proxy /api and /ws to 
 
 - 24 December 2026 — ChatGPT drafted the React/Tailwind interface, sample data, API client and setup instructions. Earlier server drafts were excluded from the frontend milestone.
 - 25–27 December 2026 — Poonam implemented and ran the project with ChatGPT guidance and generated code for backend routes, predictions, scorecards, WebSockets, Gemini and tests. ChatGPT also edited the server, middleware export, load runner, Gemini handling and documentation in VS Code. Poonam ran the Neon-backed test and supplied its output. ChatGPT checked the browser UI and used isolated tests with simulated dependencies.
+
+
+- 27 December 2026 — ChatGPT added database bootstrap, contract tests, clock calibration, grounding, recap, replay recovery, offline scorecard, voice input and walkthrough notes.
