@@ -23,6 +23,16 @@ const {
 } = require("./services/websocket");
 
 const app = express();
+app.disable("x-powered-by");
+
+// Deploy Vite and the API on one origin. Only expose compiled public assets.
+if (process.env.NODE_ENV === "production") {
+  const dist = require("node:path").resolve(__dirname, "../dist");
+  if (!require("node:fs").existsSync(require("node:path").join(dist, "index.html"))) {
+    throw new Error("Missing frontend. Run npm run build from the repository root.");
+  }
+  app.use(express.static(dist, { dotfiles: "deny" }));
+}
 
 const server = http.createServer(app);
 
