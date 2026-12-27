@@ -4,11 +4,11 @@ const jwt = require("jsonwebtoken");
 
 const signup = async (req, res) => {
   try {
-    const { name, email, password } = req.body;
+    const { name, email, password } = req.body || {};
 
-    if (!name || !email || !password) {
+    if (![name,email,password].every(v=>typeof v==="string" && v.trim()) || name.length>80 || email.length>254 || Buffer.byteLength(password)>72 || password.length<8) {
       return res.status(400).json({
-        error: "All fields are required",
+        error: "Enter name, email and password (8 characters minimum, 72 bytes maximum)",
       });
     }
 
@@ -65,7 +65,7 @@ const login = async (req, res) => {
     try {
         const { email, password } = req.body || {};
 
-        if (!email || !password) {
+        if (typeof email!=="string" || typeof password!=="string" || !email || !password || Buffer.byteLength(password)>72) {
             return res.status(400).json({
                 error: "Email and password are required"
             });
@@ -120,3 +120,4 @@ const login = async (req, res) => {
     }
 };
 module.exports = { signup, login };
+

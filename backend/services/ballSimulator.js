@@ -218,7 +218,9 @@ const simulateBall = async (matchId) => {
                 matchId
             ]
         );
-     await settlePredictions(client, matchId);
+        if (inningsFinished || (ball.isLegal && legalBalls % 6 === 0)) {
+            await settlePredictions(client, matchId, match.innings, overNumber);
+        }
         await client.query("COMMIT");
 
         // Calculate overs and run rate

@@ -1,6 +1,5 @@
 const pool = require("../db");
 
-const { settlePredictions } = require("../services/predictionService");
 
 // Create Prediction
 async function createPrediction(req, res) {
@@ -98,7 +97,7 @@ async function createPrediction(req, res) {
       await client.query("ROLLBACK").catch(() => {});
     }
 
-    console.error("Prediction error:", error);
+    if(error.code!=="23505") console.error("Prediction error:", error.code);
 
     if (error.code === "23505") {
       return res.status(409).json({
@@ -117,7 +116,6 @@ async function createPrediction(req, res) {
 // Get User Predictions
 async function getMyPredictions(req, res) {
   try {
-    await settlePredictions(pool, req.params.id);
 
     const result = await pool.query(
       `SELECT
@@ -147,7 +145,6 @@ async function getMyPredictions(req, res) {
 
 // Calculate Leaderboard
 async function fetchLeaderboard(matchId) {
-  await settlePredictions(pool, matchId);
 
   const result = await pool.query(
     `WITH scores AS (
@@ -207,3 +204,4 @@ module.exports = {
   getLeaderboard,
   fetchLeaderboard,
 };
+

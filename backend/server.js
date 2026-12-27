@@ -1,4 +1,4 @@
-require("dotenv").config();
+if (require.main === module) require("dotenv").config();
 const matchAI = require("./matchAI");
 const predictionRoutes = require("./routes/predictionRoutes");
 const {
@@ -84,11 +84,14 @@ app.get("/api/health", (req, res) => {
     res.json({ status: "ok" });
 });
 
+// Bound clock skew without assuming the test runner shares our clock.
+app.get("/api/clock", (req,res) => res.set("Cache-Control","no-store").json({now:Date.now()}));
 const liveSockets = setupWebSocket(server);
 const { fetchLeaderboard } = require("./controllers/predictionController");
 
 // Both the admin endpoint and the timer publish committed deliveries here.
 function publishDelivery(ball) {
+    ball.sentAt = Date.now();
     broadcastBall(ball);
     void matchAI.comment(ball).catch(error => console.error("Commentary:", error.message));
     if (ball.inningsFinished || (ball.isLegal && ball.legalBalls % 6 === 0)) {
@@ -133,10 +136,11 @@ const startLiveMatch = () => {
 
     generateAndBroadcast();
 
-    setInterval(generateAndBroadcast, 3000);
+    setInterval(generateAndBroadcast, 2700);
 };
 
-pool.query("SELECT NOW()")
+module.exports = {app, server, liveSockets};
+if (require.main === module) pool.query("SELECT NOW()")
     .then(() => {
         console.log("Database connected successfully");
 
@@ -150,3 +154,4 @@ pool.query("SELECT NOW()")
         console.error("Database connection failed");
         console.error(error.message);
     });
+

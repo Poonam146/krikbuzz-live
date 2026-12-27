@@ -1,10 +1,10 @@
 // backend/matchAI.js — CommonJS, Node 24. No additional npm packages.
 const pool = require("./db");
 const { authenticate } = require("./middleware/authMiddleware");
-const model = process.env.GEMINI_MODEL || "gemini-2.5-flash-lite";
+const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 const clients = new Map();
 const limits = new Map();
-let busy = false;
+const {groundedAnswer}=require("./services/grounding");
 let pauseUntil = 0;
 let nextCommentAt = 0;
 let commentInterval = 0;
@@ -78,29 +78,43 @@ async function generate(task, data, timeout = 8000) {
   return text;
 }
 
-// Start only after COMMIT and the normal ball broadcast. Never block the timer.
+// Generate phrases for observed delivery outcomes. Names and numbers are
+// interpolated locally. An identical outcome can reuse its Gemini phrase.
+const phrases = new Map();
+const inflight = new Map();
+function outcome(b) {
+  if (b.isWicket) return "wicket";
+  if (!b.isLegal) return b.ballType;
+  return b.runs===0?"dot":b.runs+" run"+(b.runs===1?"":"s");
+}
+async function phraseFor(kind) {
+  if (phrases.has(kind)) return phrases.get(kind);
+  if (inflight.has(kind)) return inflight.get(kind);
+  if (!process.env.GEMINI_API_KEY || process.env.GEMINI_KEY_ENABLED==="false" ||
+      Date.now()<Math.max(pauseUntil,nextCommentAt)) return null;
+  nextCommentAt=Date.now()+commentInterval;
+  const request=generate(
+    "Write a short cricket commentary line for this outcome only. Use exactly the placeholders {bowler}, {batter} and {result} once each. No numbers, player names, invented actions, field positions or dismissal methods. Example: {bowler} to {batter} — {result}.",
+    {outcome:kind},6000).then(line=>{
+      if (line.length>160 || /[\d\r\n]/.test(line) ||
+          !["{bowler}","{batter}","{result}"].every(p=>line.split(p).length===2)) return null;
+      phrases.set(kind,line);
+      return line;
+    }).catch(e=>{console.warn("Commentary fallback:",e.message);return null;})
+      .finally(()=>inflight.delete(kind));
+  inflight.set(kind,request);
+  return request;
+}
 async function comment(ball) {
   if (!ball) return;
-  const {matchId,seq,bowler,batsman,runs,ballType,isWicket} = ball;
-  let commentary = bowler + " to " + batsman + " — " +
-    (isWicket ? "wicket" : ballType + ", " + runs + " run(s)") + ".";
-  let commentarySource = "data";
-  if (!busy && Date.now() >= Math.max(pauseUntil, nextCommentAt) && process.env.GEMINI_KEY_ENABLED !== "false" && process.env.GEMINI_API_KEY) {
-    busy = true;
-    nextCommentAt = Date.now() + commentInterval;
-    try {
-      commentary = await generate(
-        "Write one cricket commentary line under 22 words. Use only the supplied facts. No imagined shot, field position or dismissal method.",
-        {bowler,batsman,runs,ballType,isWicket}, 4500);
-      commentarySource = "ai-gemini";
-    } catch (e) { console.warn("Commentary fallback:", e.message); }
-    finally { busy = false; }
-  }
-  try {
-    await pool.query("UPDATE balls SET commentary=$1 WHERE match_id=$2 AND seq=$3",
-      [commentary,matchId,seq]);
-    publish(matchId,{type:"commentary",seq,commentary,commentarySource});
-  } catch (e) { console.error("Commentary storage:",e.code); }
+  const {matchId,seq,bowler,batsman}=ball;
+  const kind=outcome(ball);
+  const line=await phraseFor(kind);
+  const commentary=(line || "{bowler} to {batter} — {result}.")
+    .replace("{bowler}",bowler).replace("{batter}",batsman).replace("{result}",kind);
+  const commentarySource=line?"ai-gemini-template":"data";
+  publish(matchId,{type:"commentary",seq,commentary,commentarySource});
+  await pool.query("UPDATE balls SET commentary=$1 WHERE match_id=$2 AND seq=$3",[commentary,matchId,seq]);
 }
 
 function allowed(key) {
@@ -144,6 +158,35 @@ async function facts(id) {
 
 function mount(app) {
   const base = "/api/matches/:id";
+  let cached;
+  async function recap(id,innings) {
+    const {rows}=await pool.query('SELECT seq,batsman,bowler,runs,is_wicket FROM balls WHERE match_id=$1 AND innings=$2 ORDER BY seq',[id,innings]);
+    const runs=rows.reduce((n,b)=>n+Number(b.runs),0);
+    const wickets=rows.filter(b=>b.is_wicket).length;
+    const options=rows.sort((a,b)=>Number(b.is_wicket)-Number(a.is_wicket)||b.runs-a.runs).slice(0,12);
+    let picks=options.slice(0,3), source="data";
+    if(options.length>=3) try {
+      const ids=JSON.parse(await generate("Select three different decisive deliveries. Return only a JSON array of three integer seq values.",options));
+      if(Array.isArray(ids)&&ids.length===3&&new Set(ids).size===3&&ids.every(id=>options.some(b=>b.seq===id))){
+        picks=options.filter(b=>ids.includes(b.seq));source="Gemini";
+      }
+    }catch { /* Rank by wickets and runs when generation is unavailable. */ }
+    return {innings,runs,wickets,source,highlights:picks.sort((a,b)=>a.seq-b.seq).map(b=>
+      '#'+b.seq+' · '+b.bowler+' to '+b.batsman+' · '+(b.is_wicket?'Wicket':b.runs+' run(s)'))};
+  }
+  app.get(base+"/recap",route(async(req,res)=>{
+    const id=req.params.id;
+    const {rows:[m]}=await pool.query("SELECT innings,innings_finished FROM matches WHERE id=$1",[id]);
+    if(!m)return res.status(404).json({error:"Unknown match"});
+    const innings=Number(m.innings)-(m.innings_finished?0:1);
+    if(!innings)return res.json(null);
+    if(cached?.id!==id||cached.innings!==innings){
+      const pending=recap(id,innings);
+      cached={id,innings,pending};
+      pending.catch(()=>{if(cached?.pending===pending)cached=null});
+    }
+    res.json(await cached.pending);
+  }));
   app.get("/api/status",(req,res)=>res.json({aiConfigured:!!process.env.GEMINI_API_KEY}));
   app.get(base+"/chat",route(async(req,res)=>{
     await prepare();
@@ -156,6 +199,8 @@ function mount(app) {
     const text = typeof req.body?.text==="string"?req.body.text.trim():"";
     if(!text || text.length>500) return res.status(400).json({error:"Enter 1–500 characters"});
     if(!allowed("chat:"+req.user.id)) return res.status(429).json({error:"Max 5 messages per 10 seconds"});
+    if (/\b(?:fuck|idiot|moron|bastard|chutiya|madarchod|bhenchod)\b/i.test(text))
+      return res.status(422).json({error:"Message blocked by moderation"});
     await prepare();
     const id=req.params.id;
     if(!(await pool.query("SELECT 1 FROM matches WHERE id=$1",[id])).rows.length)
@@ -180,19 +225,7 @@ function mount(app) {
     if(!allowed("ask:"+req.ip))return res.status(429).json({error:"Please slow down"});
     const match=await facts(req.params.id);
     if(!match)return res.status(404).json({error:"Match not found"});
-    try {
-      const answer=await generate("Answer the cricket question in at most two sentences using only the supplied current innings data. Batters are [name,runs] sorted descending. If missing, say unavailable. Do not predict.",{question,match});
-      return res.json({answer,source:"gemini+stored-data"});
-    } catch {
-      let answer=match.batting+" "+match.runs+"/"+match.wickets+" in "+match.overs+" overs. Run rate "+match.runRate+".";
-      if(/top scorer|highest run/i.test(question))answer=match.batters.length?
-        match.batters.filter(b=>b[1]===match.batters[0][1]).map(b=>b.join(": ")).join(", "):"No batter yet.";
-      else if(/last ball/i.test(question)){
-        const b=match.lastBall;
-        answer=b?b.bowler+" to "+b.batsman+", "+b.ball_type+", "+b.runs+" run(s).":"No ball yet.";
-      } else if(!/score|rate|overs/i.test(question))answer="AI unavailable. Current score: "+answer;
-      res.json({answer,source:"stored-data"});
-    }
+    res.json(await groundedAnswer(question,match,generate));
   }));
 }
 module.exports={mount,attach,comment};

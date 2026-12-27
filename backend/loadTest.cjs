@@ -1,18 +1,33 @@
 // Optional single-terminal mode. Never stop an existing server.
+const remote = process.argv.includes("--live");
+const base = remote ? "https://krikbuzz-live-iel7.onrender.com" : "http://127.0.0.1:8080";
+if(remote && process.argv.includes("--start-server")) throw Error("Choose either --live or --start-server");
 let child;
 function stopOwnedServer() {
   if (child && child.exitCode === null && !child.killed) child.kill();
 }
 process.once("exit", stopOwnedServer);
 process.once("SIGINT", () => process.exit(130));
+// Offset = client clock minus server clock. The server sampled its
+// clock after t0 and before t1, so t0 - serverTime is a lower bound.
+let offsetMin = -Infinity;
+async function calibrate() {
+  for(let i=0;i<3;i++){
+    const t0=Date.now();
+    const r=await fetch(base+"/api/clock",{signal:AbortSignal.timeout(6000),cache:"no-store"});
+    if(!r.ok)throw Error("Clock endpoint unavailable");
+    const {now}=await r.json();
+    offsetMin=Math.max(offsetMin,t0-now);
+  }
+}
 async function ensureReady() {
-  const url = "http://127.0.0.1:8080/api/health";
+  const url = base + "/api/health";
   for (let i = 0; i < 60 && !done; i++) {
     try {
-      const response = await fetch(url, {signal: AbortSignal.timeout(2500)});
+      const response = await fetch(url, {signal: AbortSignal.timeout(remote ? 45000 : 2500)});
       if (!response.ok || (await response.json()).status !== "ok")
         throw Error("Unexpected health response on port 8080");
-      console.log("Backend ready on port 8080");
+      console.log("Backend ready", base);
       return;
     } catch (e) {
       if (e.cause?.code !== "ECONNREFUSED") throw e;
@@ -38,7 +53,7 @@ const count = 50;
 const sockets = new Set();
 const arrivals = new Map();
 let done = false, ready = 0, target = Infinity, checked = 0, highest;
-const timeout = setTimeout(() => finish("Timed out waiting for clients, deliveries or replay"), 60000);
+const timeout = setTimeout(() => finish("Timed out waiting for clients, deliveries or replay"), remote ? 120000 : 60000);
 function finish(error) {
   if (done) return;
   done = true;
@@ -49,7 +64,7 @@ function finish(error) {
   for (const ws of sockets) ws.close();
 }
 function join(id, since, replayEnd) {
-  const ws = new WebSocket("ws://127.0.0.1:8080/ws?matchId=demo&since=" + since);
+  const ws = new WebSocket(base.replace(/^http/, "ws") + "/ws?matchId=demo&since=" + since);
   sockets.add(ws);
   let last = since, active = false;
   ws.onerror = () => finish("Socket error for client " + id);
@@ -80,10 +95,14 @@ function join(id, since, replayEnd) {
       if (replayEnd != null || seq < target || seq >= target + 3) return;
       const now = performance.now();
       const row = arrivals.get(seq) || {first: now, n: 0};
+      if (!Number.isFinite(b.sentAt) || !Number.isFinite(offsetMin)) return finish("Missing clock measurement");
+      row.bound = Math.max(row.bound || 0, Date.now() - b.sentAt - offsetMin);
       arrivals.set(seq, row);
       if (++row.n === count) {
         const spread = now - row.first;
         console.log("#" + seq + " 50/50 arrival spread " + spread.toFixed(1) + " ms");
+        console.log("Fan-out upper bound: " + row.bound + " ms");
+        if (row.bound >= 1000) return finish("Could not confirm delivery under 1 second");
         if (spread > 1000) return finish("Arrival spread exceeded 1 second");
         if (++checked === 3) {
           const old = sockets.values().next().value;
@@ -98,10 +117,12 @@ function join(id, since, replayEnd) {
 (async () => {
   await ensureReady();
   if (done) return;
-  const r = await fetch("http://127.0.0.1:8080/api/matches", {signal: AbortSignal.timeout(8000)});
+  await calibrate();
+  const r = await fetch(base + "/api/matches", {signal: AbortSignal.timeout(8000)});
   if (!r.ok) throw Error("GET matches HTTP " + r.status);
   const data = await r.json();
   highest = Number((data.matches || data).find(m => m.id === "demo")?.last_seq);
   if (!Number.isSafeInteger(highest)) throw Error("Missing demo last_seq");
   for (let i = 1; i <= count; i++) join(i, highest);
 })().catch(e => finish(e.cause?.code || e.message));
+
