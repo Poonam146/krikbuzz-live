@@ -1,17 +1,20 @@
+import {build,append,overs} from './cricket.mjs';
 import React,{useState,useEffect,useRef} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Activity,ArrowRight,ArrowUpRight,Check,ChevronDown,CircleAlert,Clock3,Database,LogIn,LogOut,Menu,MessageCircle,Radio,Send,Sparkles,Target,Trophy,Wifi,WifiOff,X} from 'lucide-react';
 import './style.css';
 
 import {sampleMatch,sampleBalls} from './sample.js';
-const preview=import.meta.env.VITE_USE_API!=='true';
+const preview=import.meta.env.VITE_USE_API==='false';
 const base='/api/matches/demo';
 const formatTime=t=>new Date(t).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
 const getSession=()=>{try{return JSON.parse(sessionStorage.getItem('krikbuzz-session'))}catch{return null}};
 async function api(path,{token,...opts}={}){
   if(preview)throw Error('This feature needs your backend. Preview shows sample data only.');
   const res=await fetch(path,{...opts,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{}),...opts.headers}});
-  const data=await res.json();
+  const body=await res.text();
+  let data;
+  try{data=JSON.parse(body)}catch{throw Error('Backend response missing for '+path.split('?')[0]+' ('+res.status+'). Check port 8080.') }
   if(!res.ok)throw Error(data.error||'Request failed');
   return data;
 }
@@ -51,18 +54,29 @@ function App(){
   const lastSeq=useRef(0), token=session?.token;
   const feedRef=useRef(null);
   function mergeMessage(message){setMessages(old=>[...old.filter(m=>m.id!==message.id),message].sort((a,b)=>a.id-b.id).slice(-60))}
-  function takeBall(ball){
-    if(ball.seq<=lastSeq.current)return;
-    if(ball.seq!==lastSeq.current+1)throw Error('Sequence gap');
-    lastSeq.current=ball.seq;
-    setMatch(old=>({...old,...ball.score,lastSeq:ball.seq}));
-    setBalls(old=>[ball,...old.filter(b=>b.seq!==ball.seq)].slice(0,80));
-    if(ball.overComplete||ball.inningsComplete)refreshPredictions();
-  }
-  async function refreshPredictions(){
-    if(token){try{const d=await api(base+'/predictions/me',{token});setPredictions(d.predictions)}catch{}}
-  }
-  useEffect(()=>{refreshPredictions();},[token]);
+  const next=match?.prediction;
+  const [revision,bump]=useState(0), [rankingError,setRankingError]=useState('');
+
+  useEffect(()=>{
+    if(preview||!match)return;
+    let off=false,timer;
+    async function refresh(){
+      try{
+        const board=await api(base+'/leaderboard');
+        if(off)return;
+        setLeaderboard(board.leaderboard);
+        if(token){
+          const mine=await api(base+'/predictions/me',{token});
+          if(!off)setPredictions(mine.predictions);
+        }
+        if(!off)setRankingError('');
+      }catch(e){if(!off)setRankingError(e.message)}
+      finally{if(!off)timer=setTimeout(refresh,10000)}
+    }
+    refresh();
+    return ()=>{off=true;clearTimeout(timer)}
+  },[token,revision,next?.innings,next?.over,match?.finished,Math.floor((match?.legalBalls ?? 0) / 6),connection]);
+  useEffect(()=>{setPredStatus(null)},[next?.innings,next?.over]);
   useEffect(()=>{
     if(preview){
       setMatch(sampleMatch);setBalls(sampleBalls);setConnection('Preview');
@@ -72,20 +86,31 @@ function App(){
     }
     let socket,timer,stopped=false,initialized=false,retry=1000;
     lastSeq.current=0;setInitialError('');setConnection('Connecting');
+    let state, retries=0;
+    function renderState(){
+      lastSeq.current=state.match.lastSeq;
+      setMatch(state.match);setBalls(state.balls);
+    }
     async function load(){
       try{
-        const [matches,board,chat,status]=await Promise.all([api('/api/matches'),api(base+'/leaderboard'),api(base+'/chat'),api('/api/status')]);
+        const matches=await api('/api/matches');
+        const current=(matches.matches||matches).find(m=>m.id==='demo');
+        if(!current)throw Error('Demo match unavailable');
+        let since=Math.max(0,Number(current.last_seq)-180),history=[];
+        while(true){
+          const data=await api(base+'/balls?since='+since);
+          if(stopped)return;
+          history=data.balls.filter(b=>+b.seq<=+current.last_seq).sort((a,b)=>a.seq-b.seq);
+          if(!since||history.some(b=>+b.innings<+current.innings))break;
+          since=Math.max(0,since-180);
+        }
+        state=build(current,history);
+        renderState();initialized=true;connect();
+      }catch(e){
         if(stopped)return;
-        const current=Array.isArray(matches)?matches.find(m=>m.id==='demo'):matches.matches?.find(m=>m.id==='demo');
-        if(!current)throw Error('Demo match is not available');
-        const {balls:history}=await api(base+'/balls?since='+Math.max(0,current.lastSeq-70));
-        if(stopped)return;
-        const latest=history.at(-1);
-        lastSeq.current=latest?.seq??current.lastSeq;
-        setMatch({...current,...latest?.score,lastSeq:lastSeq.current});setBalls(history.slice(-80).reverse());
-        setLeaderboard(board.leaderboard);setMessages(chat.messages);setAiConfigured(status.aiConfigured);
-        initialized=true;connect();
-      }catch(e){if(!stopped){setInitialError(e.message);setConnection('Offline')}}
+        if(retries++<2){timer=setTimeout(load,1000);return}
+        setInitialError(e.message);setConnection('Offline')
+      }
     }
     function connect(){
       if(stopped)return;
@@ -94,35 +119,38 @@ function App(){
       socket.onopen=()=>{};
       socket.onmessage=message=>{
         if(stopped)return;
-        const data=JSON.parse(message.data);
         try{
-          if(data.type==='ball')takeBall(data);
-          if(data.type==='ready'){
-            setConnection('Live');retry=1000;
-            Promise.all([api(base+'/chat'),api(base+'/leaderboard')]).then(([chat,board])=>{
-              if(stopped)return;
-              setMessages(old=>[...new Map([...chat.messages,...old].map(m=>[m.id,m])).values()].sort((a,b)=>a.id-b.id).slice(-60));
-              setLeaderboard(board.leaderboard);
-            }).catch(()=>{});
+          const data=JSON.parse(message.data);
+          if(data.type==='ball'){
+            const updated=append(state,data);
+            if(!updated)throw Error('Resync');
+            state=updated;renderState();
           }
-          if(data.type==='commentary')setBalls(old=>old.map(b=>b.seq===data.seq?{...b,commentary:data.commentary,commentarySource:data.commentarySource}:b));
-          if(data.type==='leaderboard')setLeaderboard(data.leaderboard);
+          if(data.type==='ready'){
+            setConnection('Live');retry=1000;retries=0;
+            api(base+'/chat').then(chat=>{if(!stopped)setMessages(old=>[...new Map([...chat.messages,...old].map(m=>[m.id,m])).values()].slice(-60))}).catch(()=>{});
+            api('/api/status').then(s=>{if(!stopped)setAiConfigured(s.aiConfigured)}).catch(()=>{});
+          }
+          if(data.type==='commentary'){
+            state.balls=state.balls.map(b=>b.seq===data.seq?{...b,commentary:data.commentary,commentarySource:data.commentarySource}:b);
+            setBalls(state.balls);
+          }
+          if(data.type==='leaderboard')bump(v=>v+1);
           if(data.type==='chat')mergeMessage(data.message);
-        }catch{socket.close()}
+        }catch{socket.onmessage=null;socket.close()}
       };
       socket.onerror=()=>socket.close();
       socket.onclose=()=>{
         if(stopped)return;setConnection('Reconnecting');
-        timer=setTimeout(connect,retry);retry=Math.min(retry*2,10000);
+        timer=setTimeout(load,retry);retry=Math.min(retry*2,10000);
       };
     }
     load();
     return()=>{stopped=true;clearTimeout(timer);socket?.close();if(!initialized)setConnection('Offline')};
   },[attempt]);
-  useEffect(()=>{if(match?.lastSeq)refreshPredictions()},[match?.prediction?.innings,match?.prediction?.over]);
   function login(data){setSession(data);sessionStorage.setItem('krikbuzz-session',JSON.stringify(data));}
   function logout(){setSession(null);sessionStorage.removeItem('krikbuzz-session');setPredictions([]);setPredStatus(null);}
-  const next=match?.prediction;
+
   const selected=predictions.find(p=>p.innings===next?.innings&&p.over===next?.over)?.bucket;
   async function predict(bucket){
     if(!session){setAuthOpen(true);return}if(!next||predBusy)return;
@@ -130,7 +158,7 @@ function App(){
     try{const {prediction}=await post(base+'/predictions',{innings:next.innings,over:next.over,bucket},token);
       setPredictions(old=>[prediction,...old.filter(p=>p.innings!==prediction.innings||p.over!==prediction.over)]);
       setPredStatus({text:'Prediction saved!',error:false});
-    }catch(e){setPredStatus({text:e.message,error:true})}finally{setPredBusy(false);setPendingBucket('')}
+    }catch(e){setPredStatus({text:e.message,error:true})}finally{bump(v=>v+1);setPredBusy(false);setPendingBucket('')}
   }
   async function sendChat(e){e.preventDefault();if(!session){setAuthOpen(true);return}if(!chatText.trim())return;
     setChatBusy(true);setChatError('');try{const {message}=await post(base+'/chat',{text:chatText},token);mergeMessage(message);setChatText('')}
@@ -179,13 +207,19 @@ function App(){
           <Panel title="Match activity" icon={Radio} aside={<span className="small-label"><span className="pulse-dot"/> {preview?'Sample over':'Every 3 seconds'}</span>}>
             <div className="tab-strip" role="tablist" aria-label="Match details">{displayTabs.map(([key,label])=><button key={key} role="tab" aria-selected={tab===key} onClick={()=>setTab(key)} className={tab===key?'selected-tab':''}>{label}</button>)}</div>
             {tab==='feed'&&<div className="feed" role="tabpanel" aria-label="Live feed" ref={feedRef}>
-              {currentBalls.length?currentBalls.map((b,i)=><article key={b.seq} className={'delivery '+(i===0?'latest':'')}>
+              {currentBalls.length?currentBalls.slice(0,80).map((b,i)=><article key={b.seq} className={'delivery '+(i===0?'latest':'')}>
                 <div className="delivery-over"><strong>{b.over-1}.{b.ballInOver}</strong><span>{formatTime(b.timestamp)}</span></div>
                 <BallChip ball={b}/><div className="delivery-info"><p><b>{b.bowler}</b> to <b>{b.batter}</b> <span className="outcome">{b.kind==='wicket'?'WICKET':b.kind==='four'?'FOUR':b.kind==='six'?'SIX':b.kind.replace('-',' ')}</span></p><p className="commentary">{b.commentary}</p><span className="commentary-source">{b.commentarySource?.startsWith('ai')?<><Sparkles size={11}/> AI commentary</>:<>Match data</>}</span></div>
                 <div className="delivery-score">{b.score.runs}/{b.score.wickets}</div>
               </article>):<div className="empty-state"><Radio/><p>Waiting for the first delivery.</p></div>}
             </div>}
-            {tab==='scorecard'&&<div role="tabpanel" className="table-wrap"><div className="scorecard-caption"><strong>{match.batting}</strong><span>{match.runs}/{match.wickets} ({match.overs})</span></div><table><thead><tr><th>Batter</th><th>R</th><th>B</th><th>4s</th><th>6s</th><th>SR</th></tr></thead><tbody>{match.batters.filter(b=>b.balls||b.out||[match.striker,match.nonStriker].includes(b.name)).map(b=><tr key={b.name}><td>{b.name} {b.name===match.striker&&!b.out?'*':''}<small>{b.out?' out':' not out'}</small></td><td className="font-bold">{b.runs}</td><td>{b.balls}</td><td>{b.fours}</td><td>{b.sixes}</td><td>{b.balls?(b.runs*100/b.balls).toFixed(1):'0.0'}</td></tr>)}</tbody></table>{match.completed?.length>0&&<div className="completed"><h3>Previous innings</h3>{match.completed.map(s=><p key={s.innings}>{s.team} · {s.runs}/{s.wickets} ({s.overs})</p>)}</div>}</div>}
+            {tab==='scorecard'&&<div role="tabpanel" className="table-wrap"><div className="scorecard-caption"><strong>{match.batting}</strong><span>{match.runs}/{match.wickets} ({match.overs})</span></div><table><thead><tr><th>Batter</th><th>R</th><th>B</th><th>4s</th><th>6s</th><th>SR</th></tr></thead><tbody>{match.batters.map(b=><tr key={b.name}><td>{b.name} <small>{b.out?' out':' not out'}</small></td><td className="font-bold">{b.runs}</td><td>{b.balls}</td><td>{b.fours}</td><td>{b.sixes}</td><td>{b.balls?(b.runs*100/b.balls).toFixed(1):'0.0'}</td></tr>)}</tbody></table>
+              {match.bowlers&&<>
+                <div className="scorecard-caption"><span>Extras {match.extras}</span><b>Total {match.runs}/{match.wickets}</b></div>
+                <div className="scorecard-caption"><b>{match.bowling}</b><span>Bowling</span></div>
+                <table><thead><tr><th>Bowler</th><th>O</th><th>R</th><th>W</th><th>Economy</th></tr></thead>
+                <tbody>{match.bowlers.map(p=><tr key={p.name}><td>{p.name}</td><td>{overs(p.balls)}</td><td>{p.runs}</td><td>{p.wickets}</td><td>{p.balls?(6*p.runs/p.balls).toFixed(2):'—'}</td></tr>)}</tbody></table>
+              </>}{match.completed?.length>0&&<div className="completed"><h3>Previous innings</h3>{match.completed.map(s=><p key={s.innings}>{s.team} · {s.runs}/{s.wickets} ({s.overs})</p>)}</div>}</div>}
             {tab==='chat'&&<div role="tabpanel" className="chat-panel"><div className="chat-banner"><MessageCircle size={15}/> AI-moderated fan chat <span>{messages.length} recent</span></div><div className="chat-log" role="log">{messages.length?messages.map(m=><div className="chat-line" key={m.id}><span className="avatar">{m.name.slice(0,1).toUpperCase()}</span><div><p><b>{m.name}</b> <small>{formatTime(m.timestamp)}</small></p><p>{m.text}</p></div></div>):<div className="empty-state"><MessageCircle/><p>Be the first fan to start the conversation.</p></div>}</div>{chatError&&<Notice error>{chatError}</Notice>}<form onSubmit={sendChat} className="chat-form"><input aria-label="Chat message" placeholder={session?'Say something…':'Sign in to join chat'} value={chatText} maxLength={500} onChange={e=>setChatText(e.target.value)} disabled={chatBusy||!session}/><button aria-label={session?"Send message":"Sign in to chat"} className="primary" type={session?'submit':'button'} onClick={()=>!session&&setAuthOpen(true)} disabled={chatBusy||!!session&&!chatText.trim()}>{session?<Send size={17}/>:<LogIn size={16}/>}<span>{session?'Send':'Sign in'}</span></button></form></div>}
           </Panel>
           <Panel title="Ask the match" className="ask-panel" icon={Sparkles} aside={<span className="ai-pill">{aiConfigured?'GEMINI':'DATA MODE'}</span>}>
@@ -201,12 +235,13 @@ function App(){
             <div className="prediction-body" id="predictions"><div className="prediction-meta"><div><span>NEXT OPEN OVER</span><strong>{next?.over??'—'} <small>· Innings {next?.innings??'—'}</small></strong></div><Clock3 size={21}/></div><p>How many runs will be scored?</p>
               <div className="bucket-options">{[['0-5','0–5','Low scoring'],['6-10','6–10','Balanced'],['11+','11+','Big over']].map(([key,label,hint])=><button key={key} onClick={()=>predict(key)} disabled={!!selected||predBusy||!next||connection!=='Live'} className={'bucket '+(selected===key||pendingBucket===key?'chosen':'')}><strong>{label}</strong><small>{hint}</small>{selected===key&&<Check size={15} className="chosen-check"/>}</button>)}</div>
               <div className="prediction-footer"><span>{selected?<><Check size={14}/> Your pick: {selected}</>:<>Locks when the over begins</>}</span><span>+3 for adjacent</span></div>
+              {session&&predictions.slice(0,3).map(p=><div className="prediction-footer" key={p.id}><span>Innings {p.innings} · Over {p.over} · {p.bucket}</span><b>{p.points==null?'Pending':p.points+' pts'}</b></div>)}
               {predStatus&&<Notice error={predStatus.error}>{predStatus.text}</Notice>}
               {!session&&<button className="secondary w-full mt-3" onClick={()=>setAuthOpen(true)}>Sign in to predict <ArrowRight size={15}/></button>}
             </div>
           </Panel>
           <Panel title="Fan leaderboard" icon={Trophy} aside={<span className="small-label">Live rankings</span>}>
-            {userRow&&<div className="my-rank"><span>Your rank #{userRow.rank}</span><strong>{userRow.points} pts</strong></div>}
+            {rankingError&&<Notice error>{rankingError}</Notice>}{userRow&&<div className="my-rank"><span>Your rank #{userRow.rank}</span><strong>{userRow.points} pts</strong></div>}
             <div className="leader-head"><span>RANK / FAN</span><span>POINTS</span></div>
             {leaderboard.length?<div className="leader-list">{leaderboard.slice(0,12).map(row=><div className="leader-row" key={row.id}><strong className={'rank rank-'+row.rank}>{String(row.rank).padStart(2,'0')}</strong><span className="avatar">{row.name.slice(0,1).toUpperCase()}</span><div className="grow min-w-0"><b title={row.name}>{row.name}</b><small>{row.correct} correct · {row.predictions} picks</small></div><strong className="leader-points">{row.points}</strong></div>)}</div>:<div className="empty-state"><Trophy/><p>No predictions yet. Make the first pick!</p></div>}
           </Panel>
