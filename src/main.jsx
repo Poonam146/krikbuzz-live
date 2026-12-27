@@ -19,6 +19,46 @@ async function api(path,{token,...opts}={}){
   return data;
 }
 const post=(path,body,token)=>api(path,{method:'POST',body:JSON.stringify(body),token});
+function WicketAlerts({token,login}){
+  const [sub,setSub]=useState(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState('');
+  const supported='serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  useEffect(()=>{
+    if(!supported)return;
+    navigator.serviceWorker.ready.then(reg=>reg.pushManager.getSubscription()).then(setSub).catch(()=>setNotice('Unable to check this device.'));
+  },[]);
+  async function toggle(){
+    if(!token&&!sub)return login();
+    setBusy(true);setNotice('');
+    try{
+      if(sub){
+        await sub.unsubscribe();
+        setSub(null);
+        if(token)await post('/api/push/remove',{endpoint:sub.endpoint},token).catch(()=>{});
+        setNotice('Wicket alerts off on this device.');
+        return;
+      }
+      if(await Notification.requestPermission()!=='granted'){
+        setNotice('Alerts off. Allow notifications in browser settings to enable them.');
+        return;
+      }
+      const {publicKey}=await api('/api/push/key');
+      const applicationServerKey=Uint8Array.from(atob(publicKey.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+      const registration=await navigator.serviceWorker.getRegistration();
+      if(!registration?.active)throw Error('Reload the page to activate alerts.');
+      const device=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey});
+      try{await post('/api/push/subscribe',device.toJSON(),token)}
+      catch(error){await device.unsubscribe();throw error}
+      setSub(device);setNotice('Alerts stay on after sign-out. Turn them off here anytime.');
+    }catch(error){setNotice('Could not update alerts. '+error.message)}
+    finally{setBusy(false)}
+  }
+  if(preview)return null;
+  return <div style={{marginBottom:16}}>{supported?
+    <button className="signin" disabled={busy} onClick={toggle} aria-pressed={!!sub}>
+      {busy?'Updating…':sub?'Turn off wicket alerts':token?'Enable wicket alerts':'Sign in for wicket alerts'}
+    </button>:<small>Push alerts unavailable in this browser.</small>}
+    <small role="status" style={{display:'block',marginTop:4}}>{notice}</small></div>
+}
 function BallChip({ball}){
   const label=ball.kind==='wicket'?'W':ball.kind==='wide'?'Wd':ball.kind==='no-ball'?'Nb':String(ball.runs);
   return <span className={'ball-chip '+(ball.wicket?'wicket':ball.runs>=4?'boundary':!ball.legal?'extra':'')} title={ball.kind} aria-label={ball.kind+' '+ball.runs+' runs'}>{label}</span>;
@@ -61,7 +101,7 @@ function App(){
       mic.onresult=e=>setQuestion(e.results[0][0].transcript.slice(0,400));
       mic.onerror=()=>setAskError('Voice input unavailable. Please type your question.');
       mic.onend=()=>setListening(false);
-      setAskError('');mic.start();setListening(true);
+      setAskError('');setListening(true);mic.start();
     }catch{setListening(false);setAskError('Please type your question.')}
   }
   useEffect(()=>{
@@ -203,6 +243,7 @@ function App(){
     </div></header>
     <main className="main-wrap" id="match">
       <div className="page-intro"><div><div className="eyebrow"><span className="mini-live"/>{connection==='Live'?'LIVE MATCH CENTRE':'MATCH CENTRE'}</div><h1>Every ball. Every moment.</h1><p>{preview?'Frontend preview. Sign-in, predictions, chat and AI need your backend.':'Follow the live demo match, make your picks and talk cricket.'}</p></div><span className="simulation"><Database size={14}/> {preview?'Sample data · offline':'Simulated match'}</span></div>
+      <WicketAlerts token={token} login={()=>setAuthOpen(true)}/>
       {initialError?<section className="panel p-8"><h2>Match could not load</h2><Notice error>{initialError}</Notice><button className="primary mt-4" onClick={()=>setAttempt(a=>a+1)}>Retry connection</button></section>:!match?<section className="panel skeleton-card" aria-busy="true"><div className="loading-dot"/>Loading match…</section>:<>
       <section className="hero-panel" aria-label="Match scoreboard">
         <div className="hero-top"><span className="live-label"><span className="mini-live"/> {connection==='Live'?'LIVE':preview?'SAMPLE':'RECONNECTING'}</span><span>T20 · Match {match.matchNumber} · Innings {match.inningsNumber}</span><span>DEMO</span></div>

@@ -8,7 +8,7 @@ A simulated T20 match centre built with React, Tailwind, Vite, Express, PostgreS
 
 Open Match centre, select Scorecard for individual figures and the last completed innings recap, then sign up with a fresh test email and password of at least eight characters. Try a next-over prediction, Fan chat and “Who is the top scorer?”. The hosted demo has no shared admin password. The isolated test creates fixture@example.invalid with LocalFixture123 and tests admin access separately. This login exists only in the test database.
 
-The single-instance build includes fan authentication, simulation, replay, predictions, leaderboard, moderation and match Q&A. Gemini output depends on quota. Recap falls back to wicket and run ranking. Voice dictation uses browser speech recognition where supported and requires permission. Review the transcript before sending. For offline mode, visit the live demo online, wait for a score, disconnect and reload the home page. The saved scorecard is read-only. Redis scale-out and background push are not deployed. Free hosting can sleep between visits.
+The single-instance build includes fan authentication, simulation, replay, predictions, leaderboard, moderation and match Q&A. Gemini output depends on quota. Recap falls back to wicket and run ranking. Voice dictation uses browser speech recognition where supported and requires permission. Review the transcript before sending. For offline mode, visit the live demo online, wait for a score, disconnect and reload the home page. The saved scorecard is read-only. Redis scale-out is not deployed. Free hosting can sleep between visits.
 
 ## Run locally
 
@@ -61,3 +61,13 @@ Build the UI with `npm run build`. Serve dist and reverse proxy /api and /ws to 
 
 
 - 27 December 2026 — ChatGPT added database bootstrap, contract tests, clock calibration, grounding, recap, replay recovery, offline scorecard, voice input and walkthrough notes.
+
+## Wicket alerts
+
+Sign in on one HTTPS origin and choose **Enable wicket alerts**. Grant notifications only if wanted. Alerts are device-specific and continue after sign-out. Use **Turn off wicket alerts** on that same browser and origin to unsubscribe. Delivery requires an active simulator, browser push support and operating system permission. Sleeping hosts do not generate balls.
+
+The backend initializes wicket_identity and wicket_devices in PostgreSQL on first use. Restrict database access to the server role. Never export the private VAPID key or device endpoints. Only the public key goes to browsers. New wickets trigger asynchronous Web Push with a 60-second TTL. Replay does not send alerts. Expired subscriptions are removed on 404 or 410.
+
+## Additional AI assistance and verification
+
+ChatGPT implemented opt-in Web Push, updated the service worker and fixed voice button state on rapid recognition. Tests use a fake push provider. A local 390px Chromium check used simulated speech results and errors, then disconnected the browser, reloaded the saved scorecard and reconnected to live scores. Real microphone recognition and OS delivery depend on device permissions.

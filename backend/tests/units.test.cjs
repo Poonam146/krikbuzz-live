@@ -23,3 +23,21 @@ test('extras, wickets, over lock, gap and duplicate handling',async()=>{
  assert.equal(nextPick(1,1,false).over,2);
  assert.equal(nextPick(1,20,false).innings,2);
 });
+
+test('push worker displays wicket and focuses the match',async()=>{
+ const events={};
+ let shown,focused=false,closed=false;
+ const self={location:{origin:'https://example.org'},addEventListener:(name,fn)=>events[name]=fn,
+   registration:{showNotification:async(title,options)=>{shown={title,...options}}},
+   clients:{matchAll:async()=>[{url:'https://example.org/',focus:()=>{focused=true}}]}};
+ require('node:vm').runInNewContext(require('node:fs').readFileSync(__dirname+'/../../public/sw.js','utf8'),{self,URL});
+ let pending;
+ const waitUntil=p=>{pending=p};
+ events.push({waitUntil,data:{json:()=>({seq:9,body:'Delhi 58/2'})}});
+ await pending;
+ assert.equal(shown.tag,'wicket-9');
+ assert.equal(shown.body,'Delhi 58/2');
+ events.notificationclick({waitUntil,notification:{close:()=>{closed=true}}});
+ await pending;
+ assert.ok(closed&&focused);
+});

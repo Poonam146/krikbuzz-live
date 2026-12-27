@@ -38,6 +38,7 @@ const server = http.createServer(app);
 
 app.use(express.json());
 matchAI.mount(app);
+const notifyWicket = require("./services/wicketPush")(app,pool,authenticate);
 
 app.use("/api/auth", authRoutes);
 app.use("/api/matches", matchRoutes);
@@ -93,6 +94,7 @@ const { fetchLeaderboard } = require("./controllers/predictionController");
 function publishDelivery(ball) {
     ball.sentAt = Date.now();
     broadcastBall(ball);
+    void notifyWicket(ball).catch(()=>console.warn("Wicket alerts unavailable"));
     void matchAI.comment(ball).catch(error => console.error("Commentary:", error.message));
     if (ball.inningsFinished || (ball.isLegal && ball.legalBalls % 6 === 0)) {
         void sendRankings(ball.matchId).catch(error => console.error("Ranking update:", error.message));
