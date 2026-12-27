@@ -25,3 +25,41 @@ body .page-intro p,body .tab-strip button,body .delivery-over span,body .comment
 body .tab-strip .selected-tab,body .ai-pill{color:#11543b}
 body .chat-line p,body .answer-body,body .question-line{overflow-wrap:anywhere}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
+
+/* Keep the match and alert action together above the score. */
+.page-intro{align-items:center;margin-bottom:18px}
+.page-intro h1{font-size:clamp(23px,2.25vw,32px);line-height:1.22;letter-spacing:-.035em;margin:5px 0 0;font-weight:750}
+.page-intro h1 span{color:#587064;font-size:.76em;font-weight:500}
+.page-intro .eyebrow{text-transform:uppercase;letter-spacing:.105em;font-size:11px;color:#305c49}
+.alert-control{max-width:260px}
+.alert-control .signin{min-height:40px;color:#185239}
+.alert-control [aria-pressed=true]{background:#e2f3e9}
+.alert-control small:empty{display:none!important}
+.hero-panel{background:linear-gradient(112deg,#0c2924,#16473a);box-shadow:none;border-radius:14px}
+.hero-top{color:#daeae1}
+.hero-stats>div>span{font-size:10px;color:#c9e0d5}
+.team-emblem,.team-emblem span{transform:none;box-shadow:none}
+.panel{box-shadow:none;border-radius:12px}
+.panel-heading h2{font-size:16px;font-weight:700}
+.delivery.latest{background:#eff8f2;box-shadow:inset 3px 0 #248056}
+.delivery-info>p:first-child,.delivery-score{font-size:13px}
+.delivery-over span{font-size:11px}
+.table-wrap td,.leader-points,.score-overs{font-variant-numeric:tabular-nums}
+.suggestions button,.tab-strip button{min-height:40px}
+@media(max-width:700px){
+  .page-intro{align-items:flex-start;flex-direction:column;gap:10px;margin-bottom:12px}
+  .alert-control{max-width:100%}
+  .alert-control .signin{background:transparent;border:0;padding:0 4px 0 0;min-height:36px;font-size:13px}
+  .page-intro h1{font-size:clamp(18px,5.35vw,25px)}
+  .hero-stats>div>span{font-size:9px;letter-spacing:.045em}
+  .suggestions button,.tab-strip button{min-height:44px}
+  .delivery-over span{font-size:10px}
+}
+@media(max-width:365px){
+  .header-inner{gap:6px;padding-inline:10px}
+  .header-actions{gap:6px}
+  .brand{font-size:16px}
+  .brand-mark{width:25px;height:25px;margin-right:2px}
+  .header-actions .signin{min-height:36px;padding-inline:7px}
+  .header-actions .signin svg{display:none}
+}

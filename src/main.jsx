@@ -1,7 +1,7 @@
 import {build,append,overs} from './cricket.mjs';
 import React,{useState,useEffect,useRef} from 'react';
 import {createRoot} from 'react-dom/client';
-import {Activity,ArrowRight,ArrowUpRight,Check,ChevronDown,CircleAlert,Clock3,Database,LogIn,LogOut,Menu,MessageCircle,Radio,Send,Sparkles,Target,Trophy,Wifi,WifiOff,X} from 'lucide-react';
+import {Activity,ArrowRight,ArrowUpRight,Check,ChevronDown,CircleAlert,Clock3,Bell,LogIn,LogOut,Menu,MessageCircle,Radio,Send,Sparkles,Target,Trophy,Wifi,WifiOff,X} from 'lucide-react';
 import './style.css';
 
 import {sampleMatch,sampleBalls} from './sample.js';
@@ -53,9 +53,9 @@ function WicketAlerts({token,login}){
     finally{setBusy(false)}
   }
   if(preview)return null;
-  return <div style={{marginBottom:16}}>{supported?
+  return <div className="alert-control">{supported?
     <button className="signin" disabled={busy} onClick={toggle} aria-pressed={!!sub}>
-      {busy?'Updating…':sub?'Turn off wicket alerts':token?'Enable wicket alerts':'Sign in for wicket alerts'}
+      <Bell size={15} aria-hidden="true"/>{busy?'Updating…':sub?'Turn off wicket alerts':token?'Enable wicket alerts':'Sign in for wicket alerts'}
     </button>:<small>Push alerts unavailable in this browser.</small>}
     <small role="status" style={{display:'block',marginTop:4}}>{notice}</small></div>
 }
@@ -243,12 +243,17 @@ function App(){
       </div>
     </div></header>
     <main className="main-wrap" id="match" tabIndex={-1}>
-      <div className="page-intro"><div><div className="eyebrow"><span className="mini-live"/>{connection==='Live'?'LIVE MATCH CENTRE':'MATCH CENTRE'}</div><h1>Every ball. Every moment.</h1><p>{preview?'Frontend preview. Sign-in, predictions, chat and AI need your backend.':'Follow the live demo match, make your picks and talk cricket.'}</p></div><span className="simulation"><Database size={14}/> {preview?'Sample data · offline':'Simulated match'}</span></div>
-      <WicketAlerts token={token} login={()=>setAuthOpen(true)}/>
+      <div className="page-intro">
+        <div>
+          <div className="eyebrow">{preview?'Sample scorecard':'Simulated T20 · Match centre'}</div>
+          <h1>{match ? <>{match.team1||'Mumbai Meteors'} <span>vs</span> {match.team2||'Delhi Falcons'}</> : 'Match centre'}</h1>
+        </div>
+        <WicketAlerts token={token} login={()=>setAuthOpen(true)}/>
+      </div>
       {initialError?<section className="panel p-8"><h2>Match could not load</h2><Notice error>{initialError}</Notice><button className="primary mt-4" onClick={()=>setAttempt(a=>a+1)}>Retry connection</button></section>:!match?<section className="panel skeleton-card" role="status" aria-busy="true"><div className="loading-dot"/>Loading match…</section>:<>
       <section className="hero-panel" aria-label="Match scoreboard">
         <div className="sr-only" role="status" aria-atomic="true">{match.batting} {match.runs} for {match.wickets}, {match.overs} overs</div>
-        <div className="hero-top"><span className="live-label"><span className="mini-live"/> {connection==='Live'?'LIVE':preview?'SAMPLE':'RECONNECTING'}</span><span>T20 · Match {match.matchNumber} · Innings {match.inningsNumber}</span><span>DEMO</span></div>
+        <div className="hero-top"><span className="live-label"><span className="mini-live"/> {connection==='Live'?'LIVE':preview?'SAMPLE':'RECONNECTING'}</span><span>T20 · Match {match.matchNumber} · Innings {match.inningsNumber}</span><span>20 OVERS</span></div>
         <div className="score-main">
           <div className="team-block">
             <div className={'team-emblem '+(match.battingShort==='MUM'?'mumbai':'delhi')}><span>{match.battingShort?.slice(0,1)}</span></div>
